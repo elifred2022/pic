@@ -5,6 +5,12 @@ import { createClient } from "@/lib/supabase/client";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { appendHistoricoEstado } from "@/lib/historico-estado-pedidos-productivos";
+import { getListaPedidosProductivosUrl } from "@/lib/pic-links";
+import {
+  armarComparativaProveedorPredeterminado,
+  parseDescuentoCatalogo,
+  parseImporteCatalogo,
+} from "@/lib/comparativa-proveedor-predeterminado";
 import {
   ARTICULO_IMAGEN_ACCEPT,
   ARTICULO_IMAGEN_MAX_POR_ARTICULO,
@@ -24,12 +30,31 @@ type Articulo = {
   descripcion: string;
   existencia: number;
   costo_compra: number;
+  costunit?: number | string | null;
+  descuento?: number | string | null;
+  divisa?: string | null;
+  ultimo_prov?: string | null;
   provsug: string;
   codprovsug?: string;
   presentacion?: string;
   aprueba: string;
   
 };
+
+function textoPrecioCatalogo(valor: unknown): string {
+  const n = parseImporteCatalogo(valor);
+  if (n == null) return "-";
+  return n.toLocaleString("es-AR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  });
+}
+
+function textoDescuentoCatalogo(valor: unknown): string {
+  const n = parseDescuentoCatalogo(valor);
+  if (!n) return "-";
+  return `${n.toLocaleString("es-AR", { maximumFractionDigits: 2 })}%`;
+}
 
 type ArticuloImagenLocal = {
   id: string;
@@ -102,6 +127,8 @@ export default function CrearFormPedidoProductivo() {
   const documentoPreviewRef = useRef<string | null>(null);
   const imagenesPendientesRef = useRef<ArticuloImagenLocal[]>([]);
   const articulosSeleccionadosRef = useRef<ArticuloSeleccionado[]>([]);
+  const userEmailRef = useRef<string | null>(null);
+  const userRolRef = useRef<string | null>(null);
   imagenesPendientesRef.current = imagenesPendientes;
   articulosSeleccionadosRef.current = articulosSeleccionados;
 
@@ -118,10 +145,12 @@ export default function CrearFormPedidoProductivo() {
           return;
         }
 
+        userEmailRef.current = user.email ?? null;
+
         // Obtener nombre del usuario desde la tabla usuarios
         const { data: userProfile, error: profileError } = await supabase
           .from("usuarios")
-          .select("nombre")
+          .select("nombre, rol")
           .eq("uuid", user.id)
           .single();
 
@@ -131,6 +160,9 @@ export default function CrearFormPedidoProductivo() {
           return;
         }
 
+        if (userProfile?.rol) {
+          userRolRef.current = userProfile.rol;
+        }
         if (userProfile?.nombre) {
           setSolicita(userProfile.nombre);
         }
@@ -393,6 +425,26 @@ export default function CrearFormPedidoProductivo() {
       return;
     }
 
+    const comparativaInicial = armarComparativaProveedorPredeterminado(
+      articulosSeleccionados.map((a) => ({
+        codint: a.codint,
+        articulo: a.articulo,
+        cant: a.cant,
+        costunit: a.costunit,
+        descuento: a.descuento,
+        divisa: a.divisa,
+        ultimo_prov: a.ultimo_prov,
+      }))
+    );
+    const ultimosProveedores = [
+      ...new Set(
+        articulosSeleccionados
+          .map((a) => String(a.ultimo_prov ?? "").trim())
+          .filter(Boolean)
+      ),
+    ];
+    const proveedorPredeterminado = ultimosProveedores.length === 1 ? ultimosProveedores[0] : "";
+
     const nuevoPedido = {
     
       necesidad: necesidad,
@@ -404,7 +456,8 @@ export default function CrearFormPedidoProductivo() {
       observ,
       aprueba,
       numero_oc: numeroOc || null,
-      proveedor_seleccionado: proveedorSeleccionado || null,
+      proveedor_seleccionado: proveedorSeleccionado.trim() || proveedorPredeterminado || null,
+      comparativa_prov: comparativaInicial,
       articulos: articulosSeleccionados.map((a) => toArticuloDb(a)),
       
     };
@@ -429,8 +482,12 @@ export default function CrearFormPedidoProductivo() {
 
           if (updateError) {
             console.error("Error al actualizar existencia:", updateError);
-            setMessage("⚠️ Pedido creado pero error al actualizar existencia");
-            setLoading(false);
+            alert(
+              `✅ Se creó tu PIC productivo #${pedidoCreado?.id ?? ""}. No se pudo actualizar la existencia.`
+            );
+            router.replace(
+              getListaPedidosProductivosUrl(userEmailRef.current, userRolRef.current)
+            );
             return;
           }
         }
@@ -521,31 +578,14 @@ export default function CrearFormPedidoProductivo() {
         }
       } catch (updateError) {
         console.error("Error al actualizar existencia:", updateError);
-        setMessage("⚠️ Pedido creado pero error al actualizar existencia");
+        alert(
+          `✅ Se creó tu PIC productivo #${pedidoCreado?.id ?? ""}. No se pudo actualizar la existencia.`
+        );
       }
 
-      // Reset form
-      setNecesidad("");
-      setCategoria("");
-      setSolicita("");
-      setSector("");
-      setEstado("iniciado");
-      setNumeroOc("");
-      setProveedorSeleccionado("");
-      setCodigoArticulo("");
-      setArticuloEncontrado(null);
-      setCant(1);
-      setExistenciaEditada(0);
-      setObservacion("")
-      setArticulosSeleccionados([]);
-      setObserv("");
-      setAprueba("")
-      resetImagenesPendientes();
-      limpiarDocumento();
-
-      setTimeout(()=> {
-        router.push("/protected");
-      }, 500);
+      router.replace(
+        getListaPedidosProductivosUrl(userEmailRef.current, userRolRef.current)
+      );
     }
 
     setLoading(false);
@@ -777,6 +817,13 @@ export default function CrearFormPedidoProductivo() {
               </p>
               <p><strong>Proveedor sugerido:</strong> {articuloEncontrado.provsug}</p>
               <p><strong>Cod. prov. sug.:</strong> {articuloEncontrado.codprovsug?.trim() ? articuloEncontrado.codprovsug : "-"}</p>
+              <p><strong>Precio:</strong> {textoPrecioCatalogo(articuloEncontrado.costunit)}</p>
+              <p><strong>Descuento:</strong> {textoDescuentoCatalogo(articuloEncontrado.descuento)}</p>
+              <p><strong>Divisa:</strong> {articuloEncontrado.divisa?.trim() || "-"}</p>
+              <p><strong>Último proveedor:</strong> {articuloEncontrado.ultimo_prov?.trim() || "-"}</p>
+              <p className="text-xs text-gray-600">
+                Al guardar el pedido, este precio, descuento, divisa y último proveedor se cargan solo en Proveedor 1. Los otros proveedores quedan vacíos.
+              </p>
 
             <div className="mt-2 flex flex-col gap-2">
   {/* Existencia */}

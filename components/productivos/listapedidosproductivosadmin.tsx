@@ -49,6 +49,13 @@ import {
   rangoTotalProveedor,
   resumenRangosPreciosComparativa,
 } from "@/lib/comparativa-precio-mas-barato";
+import {
+  armarComparativaProveedorPredeterminado,
+  DIVISAS_COMPARATIVA,
+  lineaComparativaDesdeCatalogo,
+  lineaComparativaVacia,
+  type ArticuloCatalogoComparativa,
+} from "@/lib/comparativa-proveedor-predeterminado";
 
 const COMPRADOR_OPCIONES = ["Eliezer Martinez", "Otros"] as const;
 
@@ -62,6 +69,7 @@ type ArticuloComparativa = {
   descuentoPorcentaje: number;
   /** Texto en edición para no perder el punto/coma mientras se escribe. */
   descuentoPorcentajeTexto?: string;
+  divisa?: string | null;
   subtotal: number;
 };
 
@@ -105,6 +113,35 @@ function formatImporteComparativa(n: number | null | undefined): string {
   });
 }
 
+function textoImporteConDivisa(
+  n: number | null | undefined,
+  divisa?: string | null
+): string {
+  const importe = formatImporteComparativa(n);
+  const moneda = divisa?.trim();
+  return moneda ? `${moneda} ${importe}` : `$${importe}`;
+}
+
+function textoTotalProveedor(prov: {
+  total?: number | null;
+  articulos?: { divisa?: string | null }[] | null;
+}): string {
+  const importe = (prov.total || 0).toLocaleString("es-AR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const monedas = [
+    ...new Set(
+      (prov.articulos ?? [])
+        .map((art) => art.divisa?.trim())
+        .filter((moneda): moneda is string => Boolean(moneda))
+    ),
+  ];
+  if (monedas.length === 1) return `${monedas[0]} ${importe}`;
+  if (monedas.length === 0) return `$${importe}`;
+  return importe;
+}
+
 type ProveedorComparativa = {
   nombreProveedor: string;
   articulos: ArticuloComparativa[];
@@ -120,6 +157,10 @@ type ArticuloBaseCodigo = {
   provsug: string | null;
   codprovsug: string | null;
   presentacion: string | null;
+  costunit?: number | string | null;
+  descuento?: number | string | null;
+  divisa?: string | null;
+  ultimo_prov?: string | null;
 };
 
 function parseCantidadPositiva(raw: string): number | null {
@@ -235,6 +276,7 @@ export default function ListaPedidosProductivosAdmin() {
     const [fechaImpresion, setFechaImpresion] = useState("");
     const [selectedMobilePedidoId, setSelectedMobilePedidoId] = useState<string | null>(null);
     const supabase = createClient();
+    const comparativaCargaRef = useRef(0);
 
     const mobileBtnBase =
       "w-full min-h-[40px] px-3 py-2 text-xs font-semibold rounded-lg shadow-sm transition active:scale-[0.98] touch-manipulation";
@@ -300,29 +342,6 @@ export default function ListaPedidosProductivosAdmin() {
     localStorage.setItem("ocultarEntregoParcial", String(ocultarEntregoParcial));
   }, [ocultarEntregoParcial]);
    
-       // Recalcular comparativa cuando se abre el modal de edición
-    useEffect(() => {
-      if (editingPedido && formData.articulos && formData.articulos.length > 0) {
-        // Solo recalcular si no hay comparativa o si es la primera vez que se abre
-        if (!comparativaForm) {
-          // Crear estructura inicial
-          const articulosBase = formData.articulos.map(a => ({
-            codint: a.codint,
-            articulo: a.articulo,
-            cant: a.cant,
-            precioUnitario: null,
-            descuentoPorcentaje: 0,
-            subtotal: 0
-          }));
-
-          setComparativaForm([
-            { nombreProveedor: '', articulos: JSON.parse(JSON.stringify(articulosBase)), total: 0 },
-            { nombreProveedor: '', articulos: JSON.parse(JSON.stringify(articulosBase)), total: 0 },
-            { nombreProveedor: '', articulos: JSON.parse(JSON.stringify(articulosBase)), total: 0 }
-          ]);
-        }
-      }
-    }, [editingPedido, formData.articulos, comparativaForm]);
    
    
    // Cargar datos
@@ -618,7 +637,8 @@ export default function ListaPedidosProductivosAdmin() {
     return String(value);
   }
 
-  const initComparativaForm = (p: Pedido) => {
+  const initComparativaForm = async (p: Pedido) => {
+    const token = ++comparativaCargaRef.current;
     if (p.comparativa_prov && p.comparativa_prov.length > 0) {
       const comparativaConCant = p.comparativa_prov.map((prov) => ({
         ...prov,
@@ -626,24 +646,51 @@ export default function ListaPedidosProductivosAdmin() {
           ...art,
           cant: art.cant || p.articulos.find((a) => a.codint === art.codint)?.cant || 0,
           descuentoPorcentaje: art.descuentoPorcentaje || 0,
+          divisa: art.divisa?.trim() || null,
         })),
       }));
+      if (comparativaCargaRef.current !== token) return;
       setComparativaForm(comparativaConCant);
-    } else {
-      const articulosBase = p.articulos.map((a) => ({
-        codint: a.codint,
-        articulo: a.articulo,
-        cant: a.cant,
-        precioUnitario: null,
-        descuentoPorcentaje: 0,
-        subtotal: 0,
-      }));
-      setComparativaForm([
-        { nombreProveedor: "", articulos: JSON.parse(JSON.stringify(articulosBase)), total: 0 },
-        { nombreProveedor: "", articulos: JSON.parse(JSON.stringify(articulosBase)), total: 0 },
-        { nombreProveedor: "", articulos: JSON.parse(JSON.stringify(articulosBase)), total: 0 },
-      ]);
+      return;
     }
+
+    const codints = [...new Set((p.articulos ?? []).map((a) => a.codint).filter(Boolean))];
+    let catalogo = new Map<string, ArticuloCatalogoComparativa>();
+    if (codints.length > 0) {
+      const { data } = await supabase
+        .from("articulos")
+        .select("codint, costunit, descuento, divisa, ultimo_prov")
+        .in("codint", codints);
+      catalogo = new Map(
+        (data ?? []).map((row) => [
+          row.codint as string,
+          {
+            codint: row.codint as string,
+            articulo: "",
+            cant: 0,
+            costunit: row.costunit,
+            descuento: row.descuento,
+            divisa: row.divisa,
+            ultimo_prov: row.ultimo_prov,
+          },
+        ])
+      );
+    }
+
+    if (comparativaCargaRef.current !== token) return;
+    const origen = (p.articulos ?? []).map((art) => {
+      const desdeBd = catalogo.get(art.codint);
+      return {
+        codint: art.codint,
+        articulo: art.articulo,
+        cant: art.cant,
+        costunit: desdeBd?.costunit,
+        descuento: desdeBd?.descuento,
+        divisa: desdeBd?.divisa,
+        ultimo_prov: desdeBd?.ultimo_prov,
+      };
+    });
+    setComparativaForm(armarComparativaProveedorPredeterminado(origen));
   };
 
   const limpiarAltaArticulo = () => {
@@ -704,7 +751,7 @@ export default function ListaPedidosProductivosAdmin() {
     setBuscandoArticulo(true);
     const { data, error } = await supabase
       .from("articulos")
-      .select("codint, articulo, descripcion, existencia, provsug, codprovsug, presentacion")
+      .select("codint, articulo, descripcion, existencia, provsug, codprovsug, presentacion, costunit, descuento, divisa, ultimo_prov")
       .eq("codint", codigo)
       .maybeSingle();
     setBuscandoArticulo(false);
@@ -750,18 +797,34 @@ export default function ListaPedidosProductivosAdmin() {
     setFormData({ ...formData, articulos: [...actuales, nuevo] });
     setComparativaForm((prev) => {
       if (!prev) return prev;
-      const linea: ArticuloComparativa = {
+      const lineaPrecio = lineaComparativaDesdeCatalogo({
         codint: nuevo.codint,
         articulo: nuevo.articulo,
         cant: nuevo.cant,
-        precioUnitario: null,
-        descuentoPorcentaje: 0,
-        subtotal: 0,
-      };
-      return prev.map((prov) => ({
-        ...prov,
-        articulos: [...prov.articulos, { ...linea }],
-      }));
+        costunit: articuloBaseEncontrado.costunit,
+        descuento: articuloBaseEncontrado.descuento,
+        divisa: articuloBaseEncontrado.divisa,
+        ultimo_prov: articuloBaseEncontrado.ultimo_prov,
+      });
+      const lineaVacia = lineaComparativaVacia({
+        codint: nuevo.codint,
+        articulo: nuevo.articulo,
+        cant: nuevo.cant,
+      });
+      const ultimoProv = articuloBaseEncontrado.ultimo_prov?.trim() || "";
+      return prev.map((prov, index) => {
+        const linea = index === 0 ? lineaPrecio : { ...lineaVacia };
+        const articulos = [...prov.articulos, linea];
+        return {
+          ...prov,
+          nombreProveedor:
+            index === 0 && !prov.nombreProveedor.trim() && ultimoProv
+              ? ultimoProv
+              : prov.nombreProveedor,
+          articulos,
+          total: articulos.reduce((sum, art) => sum + (art.subtotal || 0), 0),
+        };
+      });
     });
     limpiarAltaArticulo();
   };
@@ -1382,6 +1445,7 @@ const handleUpdatePedido = async () => {
                       <th>Cant.</th>
                       <th>Cod. prov. sug.</th>
                       <th>Precio Unit.</th>
+                      <th>Divisa</th>
                       <th>Desc. %</th>
                       <th>Subtotal</th>
                     </tr>
@@ -1398,9 +1462,10 @@ const handleUpdatePedido = async () => {
                         <td title="${art.articulo}">${art.articulo}${art.codint ? `<div style="font-family: monospace; font-size: 8px; color: #4b5563;">${art.codint}</div>` : ""}</td>
                         <td>${art.cant}</td>
                         <td>${codProvSug}</td>
-                        <td${attrClase}>$${formatImporteComparativa(art.precioUnitario)}</td>
+                        <td${attrClase}>${formatImporteComparativa(art.precioUnitario)}</td>
+                        <td>${art.divisa?.trim() || "-"}</td>
                         <td>${(art.descuentoPorcentaje || 0).toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}%</td>
-                        <td${attrClase}>$${formatImporteComparativa(art.subtotal)}</td>
+                        <td${attrClase}>${textoImporteConDivisa(art.subtotal, art.divisa)}</td>
                       </tr>
                     `;
                     }).join('')}
@@ -1411,7 +1476,7 @@ const handleUpdatePedido = async () => {
                   const claseTotal = claseCssImpresionTotal(rangoTotalProveedor(prov.total, resumenImpresion));
                   return claseTotal ? ` ${claseTotal}` : '';
                 })()}">
-                  Total: $${(prov.total || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  Total: ${textoTotalProveedor(prov)}
                 </div>
               </div>
             `).join('')
@@ -2030,6 +2095,7 @@ const handleUpdatePedido = async () => {
                           <tr className="border-b border-gray-200">
                             <th className="px-2 py-2 text-left font-medium">Artículo</th>
                             <th className="px-2 py-2 text-right font-medium">Precio Unit.</th>
+                            <th className="px-2 py-2 text-right font-medium">Divisa</th>
                             <th className="px-2 py-2 text-right font-medium">Desc. %</th>
                             <th className="px-2 py-2 text-right font-medium">Subtotal</th>
                                 </tr>
@@ -2094,6 +2160,32 @@ const handleUpdatePedido = async () => {
                                 />
                               </td>
                               <td className="px-2 py-2 text-right">
+                                <select
+                                  className="w-20 px-1 py-1 border border-gray-300 rounded text-xs text-gray-800 bg-white"
+                                  value={art.divisa || ""}
+                                  onChange={(e) => {
+                                    if (!comparativaForm) return;
+                                    const newComparativa = [...comparativaForm];
+                                    newComparativa[provIndex].articulos[artIndex].divisa =
+                                      e.target.value || null;
+                                    setComparativaForm(newComparativa);
+                                  }}
+                                >
+                                  <option value="">—</option>
+                                  {DIVISAS_COMPARATIVA.map((moneda) => (
+                                    <option key={moneda} value={moneda}>
+                                      {moneda}
+                                    </option>
+                                  ))}
+                                  {art.divisa &&
+                                  !DIVISAS_COMPARATIVA.includes(
+                                    art.divisa as (typeof DIVISAS_COMPARATIVA)[number]
+                                  ) ? (
+                                    <option value={art.divisa}>{art.divisa}</option>
+                                  ) : null}
+                                </select>
+                              </td>
+                              <td className="px-2 py-2 text-right">
                                 <input
                                   type="text"
                                   inputMode="decimal"
@@ -2133,7 +2225,7 @@ const handleUpdatePedido = async () => {
                                 />
                               </td>
                               <td className={`px-2 py-2 text-right text-sm font-medium ${claseTextoRangoPrecio(rangoPrecio)}`}>
-                                ${(art.subtotal || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                {textoImporteConDivisa(art.subtotal, art.divisa)}
                                     </td>
                                   </tr>
                                 );
@@ -2144,7 +2236,7 @@ const handleUpdatePedido = async () => {
                         rangoTotalProveedor(prov.total, resumenComparativaForm),
                         "text-gray-800 bg-gray-100"
                       )}`}>
-                        Total: ${(prov.total || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        Total: {textoTotalProveedor(prov)}
                             </div>
                       <div className="mt-3 border-t border-gray-200 pt-3">
                         <label className="block text-xs font-medium text-gray-700 mb-1">
@@ -2557,6 +2649,7 @@ const handleUpdatePedido = async () => {
                              <th className="px-2 py-2 text-center font-medium">Stock</th>
                              <th className="px-2 py-2 text-center font-medium">Cod. prov. sug.</th>
                              <th className="px-2 py-2 text-center font-medium">Precio</th>
+                             <th className="px-2 py-2 text-center font-medium">Divisa</th>
                             <th className="px-2 py-2 text-center font-medium w-1/6">Desc. %</th>
                              <th className="px-2 py-2 text-center font-medium w-1/6">Subtotal</th>
                                          </tr>
@@ -2591,13 +2684,16 @@ const handleUpdatePedido = async () => {
                                  })()}
                                </td>
                                <td className={`px-2 py-2 text-center text-sm ${claseTextoRangoPrecio(rangoPrecio)}`}>
-                                 ${formatImporteComparativa(art.precioUnitario)}
+                                 {formatImporteComparativa(art.precioUnitario)}
+                               </td>
+                               <td className="px-2 py-2 text-center text-sm">
+                                 {art.divisa?.trim() || "-"}
                                </td>
                               <td className="px-2 py-2 text-center text-sm">
                                 {(art.descuentoPorcentaje || 0).toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}%
                               </td>
                                <td className={`px-2 py-2 text-center text-sm ${claseTextoRangoPrecio(rangoPrecio)}`}>
-                                 ${formatImporteComparativa(art.subtotal)}
+                                 {textoImporteConDivisa(art.subtotal, art.divisa)}
                                </td>
                                              </tr>
                                          );
@@ -2608,7 +2704,7 @@ const handleUpdatePedido = async () => {
                         rangoTotalProveedor(prov.total, resumenComparativaVista),
                         "text-gray-800 bg-white"
                       )}`}>
-                        Total: ${(prov.total || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        Total: {textoTotalProveedor(prov)}
                                 </div>
                       {prov.presupuesto_path && comparativaPresupuestoUrls[provIndex] && (
                         <p className="mt-2 text-center text-sm">

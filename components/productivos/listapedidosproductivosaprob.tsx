@@ -43,12 +43,29 @@ function formatImporteAprob(n: number | null | undefined): string {
   });
 }
 
+function textoTotalAprob(prov: {
+  total?: number | null;
+  articulos?: { divisa?: string | null }[] | null;
+}): string {
+  const importe = formatImporteAprob(prov.total);
+  const monedas = [
+    ...new Set(
+      (prov.articulos ?? [])
+        .map((art) => art.divisa?.trim())
+        .filter((moneda): moneda is string => Boolean(moneda))
+    ),
+  ];
+  if (monedas.length === 1) return `${monedas[0]} ${importe}`;
+  return `$${importe}`;
+}
+
 type ArticuloComparativa = {
   codint: string;
   cant: number;
   articulo: string;
   precioUnitario: number;
   descuentoPorcentaje: number;
+  divisa?: string | null;
   subtotal: number;
 };
 
@@ -834,13 +851,15 @@ const handleUpdatePedido = async () => {
                                   {articuloOriginal?.codprovsug?.trim() ? articuloOriginal.codprovsug : "-"}
                                 </td>
                                 <td className={`px-0.5 py-1 text-right tabular-nums break-all align-top ${claseTextoRangoPrecio(rangoPrecio)}`}>
-                                  ${formatImporteAprob(art.precioUnitario)}
+                                  {art.divisa?.trim() ? `${art.divisa.trim()} ` : "$"}
+                                  {formatImporteAprob(art.precioUnitario)}
                                 </td>
                                 <td className="px-0.5 py-1 text-center tabular-nums align-top">
                                   {(art.descuentoPorcentaje || 0).toLocaleString("es-AR", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}%
                                 </td>
                                 <td className={`px-0.5 py-1 text-right tabular-nums break-all align-top ${claseTextoRangoPrecio(rangoPrecio)}`}>
-                                  ${formatImporteAprob(art.subtotal)}
+                                  {art.divisa?.trim() ? `${art.divisa.trim()} ` : "$"}
+                                  {formatImporteAprob(art.subtotal)}
                                 </td>
                               </tr>
                               );
@@ -852,7 +871,7 @@ const handleUpdatePedido = async () => {
                         "text-gray-800 bg-white"
                       )}`}>
                         <span className="break-all tabular-nums">
-                          Total: ${formatImporteAprob(prov.total)}
+                          Total: {textoTotalAprob(prov)}
                         </span>
                       </div>
                       {puedeVerAdjuntos && prov.presupuesto_path && (
