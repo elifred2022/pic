@@ -17,6 +17,7 @@ import {
   type HistoricoEstadoEntry,
 } from "@/lib/historico-estado-pedidos-productivos";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
+import { CampoProveedorSeleccionadoProductivo } from "@/components/productivos/campo-proveedor-seleccionado";
 import { ArticuloOcAsignada, NumeroOcCelda, ProveedorOcCelda } from "@/components/pedidos/articulo-oc-asignada";
 import { useOcsPorArticuloPic, useOcsListaPic } from "@/hooks/use-ocs-por-articulo-pic";
 import NuevoPicGeneralAlertListener, {
@@ -920,12 +921,13 @@ export default function ListAprob() {
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Proveedor Seleccionado:</label>
-                  <input
-                    type="text"
-                    className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg bg-white text-gray-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                    value={formData.proveedor_selec ?? ""}
-                    onChange={(e) =>
-                      setFormData({ ...formData, proveedor_selec: e.target.value})
+                  <CampoProveedorSeleccionadoProductivo
+                    estado={formData.estado}
+                    valor={formData.proveedor_selec ?? ""}
+                    comparativa={editingPedido.comparativa_prov}
+                    placeholder=""
+                    onChange={(value) =>
+                      setFormData({ ...formData, proveedor_selec: value })
                     }
                   />
                 </div>
