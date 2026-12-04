@@ -18,6 +18,8 @@ import {
 } from "@/lib/historico-estado-pedidos-productivos";
 import { CampoProveedorSeleccionadoProductivo } from "@/components/productivos/campo-proveedor-seleccionado";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
+import { ArticuloOcAsignada } from "@/components/pedidos/articulo-oc-asignada";
+import { useOcsPorArticuloPic } from "@/hooks/use-ocs-por-articulo-pic";
 import { DocumentoPedidoLink } from "@/components/pedidos/documento-pedido-link";
 import NuevoPicProductivoAlertListener, {
   NUEVO_PIC_PRODUCTIVO_EVENT,
@@ -146,6 +148,7 @@ export default function ListaPedidosProductivosAprob() {
   
     const [formData, setFormData] = useState<Partial<Pedido>>({});
     const supabase = createClient();
+    const ocsComparativa = useOcsPorArticuloPic("productivo", comparativaPedido?.id);
 
     const enriquecerPedidosConArticulos = async (pedidos: Pedido[]): Promise<Pedido[]> => {
       const codints = [
@@ -784,6 +787,7 @@ const handleUpdatePedido = async () => {
                             {art.articulo}
                             <ArticuloImagenesThumbs paths={art.imagenes} />
                           </div>
+                          <ArticuloOcAsignada ordenes={ocsComparativa.get(index)} />
                           <div className="text-gray-600 text-xs">Desc: {renderValue(art.descripcion)}</div>
                           <div className="text-gray-600 text-xs">Presentacion: {art.presentacion?.trim() ? art.presentacion : "-"}</div>
                           <div className="text-gray-600 text-xs">Cant: {art.cant}</div>

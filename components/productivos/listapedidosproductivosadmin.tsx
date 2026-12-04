@@ -9,6 +9,8 @@ import PedidosProductivosAdminMobileList from "@/components/productivos/PedidosP
 import { CampoProveedorSeleccionadoProductivo } from "@/components/productivos/campo-proveedor-seleccionado";
 import { OcBackLink } from "@/components/ordenes-compra/oc-back-link";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
+import { ArticuloOcAsignada } from "@/components/pedidos/articulo-oc-asignada";
+import { useOcsPorArticuloPic, useOcsListaPic } from "@/hooks/use-ocs-por-articulo-pic";
 import { DocumentoPedidoLink } from "@/components/pedidos/documento-pedido-link";
 import { useOcVolver, type OcVolver } from "@/hooks/use-oc-volver";
 import { useCanEditAsAdmin } from "@/hooks/use-can-edit-as-admin";
@@ -277,6 +279,9 @@ export default function ListaPedidosProductivosAdmin() {
     const [fechaImpresion, setFechaImpresion] = useState("");
     const [selectedMobilePedidoId, setSelectedMobilePedidoId] = useState<string | null>(null);
     const supabase = createClient();
+    const ocsEdicion = useOcsPorArticuloPic("productivo", editingPedido?.id);
+    const ocsComparativa = useOcsPorArticuloPic("productivo", comparativaPedido?.id);
+    const ocsLista = useOcsListaPic("productivo");
     const comparativaCargaRef = useRef(0);
 
     const mobileBtnBase =
@@ -1672,6 +1677,7 @@ const handleUpdatePedido = async () => {
               onComparativa={abrirComparativaPedido}
               onDelete={eliminarPedido}
               canEdit={canEdit}
+              ocsPorPedido={ocsLista}
             />
             <div className="hidden lg:block overflow-x-auto max-h-[75vh] overflow-y-auto">
               <table className="w-full table-auto text-[11px] leading-snug sm:text-xs">
@@ -1691,13 +1697,10 @@ const handleUpdatePedido = async () => {
                     <th className={thClass}>Supervisado</th>
                     <th className={thClass}>Comprador</th>
                     <th className={thClass}>Aprueba</th>
-                    <th className={thClass}>OC</th>
                     <th className={thClass}>Prov. Selecc.</th>
                     <th className={thClass}>Confirmado</th>
                     <th className={thClass}>Promesa</th>
                     <th className={thClass}>Entregó</th>
-                    <th className={thClass}>Fac</th>
-                    <th className={thClass}>Rto</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1776,6 +1779,10 @@ const handleUpdatePedido = async () => {
                                 <div className="font-medium text-slate-800 truncate" title={art.articulo}>
                                   {art.articulo}
                                 </div>
+                                <ArticuloOcAsignada
+                                  compact
+                                  ordenes={ocsLista.get(String(p.id))?.get(index)}
+                                />
                                 <ArticuloImagenesThumbs paths={art.imagenes} />
                                 <div className="text-[10px] text-slate-500 truncate">
                                   {renderValue(art.descripcion)}
@@ -1839,9 +1846,6 @@ const handleUpdatePedido = async () => {
                           </span>
                         </div>
                       </td>
-                      <td className={`${tdClass} whitespace-nowrap text-orange-600 font-medium tabular-nums`}>
-                        {renderValue(p.numero_oc)}
-                      </td>
                       <td
                         className={`${tdClass} max-w-[9rem] truncate text-orange-600 font-medium`}
                         title={renderValue(p.proveedor_seleccionado)}
@@ -1857,8 +1861,6 @@ const handleUpdatePedido = async () => {
                       <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>
                         {formatDate(p.fecha_ent)}
                       </td>
-                      <td className={`${tdClass} whitespace-nowrap`}>{renderValue(p.fac)}</td>
-                      <td className={`${tdClass} whitespace-nowrap`}>{renderValue(p.rto)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1982,6 +1984,7 @@ const handleUpdatePedido = async () => {
                                </button>
                              )}
                            </div>
+                           <ArticuloOcAsignada ordenes={ocsEdicion.get(index)} />
                            <div className="text-gray-600 text-xs">Desc: {renderValue(art.descripcion)}</div>
                            <div className="text-gray-600 text-xs">Presentacion: {art.presentacion?.trim() ? art.presentacion : '-'}</div>
                            <div className="text-gray-600 text-xs">Cant. sol: {art.cant}</div>
@@ -2609,6 +2612,7 @@ const handleUpdatePedido = async () => {
                              {art.articulo}
                              <ArticuloImagenesThumbs paths={art.imagenes} />
                            </div>
+                           <ArticuloOcAsignada ordenes={ocsComparativa.get(index)} />
                            <div className="text-gray-600 text-xs">Desc: {renderValue(art.descripcion)}</div>
                            <div className="text-gray-600 text-xs">Presentacion: {art.presentacion?.trim() ? art.presentacion : '-'}</div>
                            <div className="text-gray-600 text-xs">Cant: {art.cant}</div>

@@ -17,6 +17,8 @@ import {
   type HistoricoEstadoEntry,
 } from "@/lib/historico-estado-pedidos-productivos";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
+import { NumeroOcCelda, ProveedorOcCelda } from "@/components/pedidos/articulo-oc-asignada";
+import { useOcsPorArticuloPic } from "@/hooks/use-ocs-por-articulo-pic";
 import NuevoPicGeneralAlertListener, {
   NUEVO_PIC_GENERAL_EVENT,
 } from "@/components/realtime/nuevopicgeneralalertlistener";
@@ -120,6 +122,7 @@ export default function ListAprob() {
   const [ocultarEntregoParcial, setOcultarEntregoParcial] = useState(false);
   const [formData, setFormData] = useState<Partial<Pedido>>({});
   const supabase = createClient();
+  const ocsPedido = useOcsPorArticuloPic("general", editingPedido?.id);
 
   const puedeVerAdjuntos = canViewAdjuntosCompras(userEmail, userRol);
   const presupuestoUrls = useComparativaPresupuestoUrls(
@@ -700,6 +703,8 @@ export default function ListAprob() {
                        <thead>
                          <tr className="border-b border-gray-200">
                            <th className="px-3 py-2 text-left text-gray-600 font-semibold">Artículo</th>
+                           <th className="px-3 py-2 text-left text-gray-600 font-semibold">Proveedor</th>
+                           <th className="px-3 py-2 text-left text-gray-600 font-semibold">OC</th>
                            <th className="px-3 py-2 text-left text-gray-600 font-semibold">Descripción</th>
                            <th className="px-3 py-2 text-center text-gray-600 font-semibold">Cantidad</th>
                            <th className="px-3 py-2 text-center text-gray-600 font-semibold">Stock</th>
@@ -712,6 +717,12 @@ export default function ListAprob() {
                              <td className="px-3 py-2 font-medium text-gray-800">
                                {a.articulo}
                                <ArticuloImagenesThumbs paths={a.imagenes} />
+                             </td>
+                             <td className="px-3 py-2">
+                               <ProveedorOcCelda ordenes={ocsPedido.get(idx)} />
+                             </td>
+                             <td className="px-3 py-2">
+                               <NumeroOcCelda ordenes={ocsPedido.get(idx)} />
                              </td>
                              <td className="px-3 py-2 text-gray-700 max-w-32 break-words text-xs leading-tight">
                                {a.descripcion && a.descripcion.length > 30 

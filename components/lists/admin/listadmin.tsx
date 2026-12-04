@@ -8,6 +8,12 @@ import * as XLSX from "xlsx";
 import PedidosGeneralesAdminMobileList from "@/components/lists/admin/PedidosGeneralesAdminMobileList";
 import { OcBackLink } from "@/components/ordenes-compra/oc-back-link";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
+import {
+  ArticuloOcAsignada,
+  NumeroOcCelda,
+  ProveedorOcCelda,
+} from "@/components/pedidos/articulo-oc-asignada";
+import { useOcsPorArticuloPic, useOcsListaPic } from "@/hooks/use-ocs-por-articulo-pic";
 import { useOcVolver, type OcVolver } from "@/hooks/use-oc-volver";
 import { useCanEditAsAdmin } from "@/hooks/use-can-edit-as-admin";
 import { canIrAOrdenesCompra } from "@/lib/panol-access";
@@ -185,6 +191,9 @@ export default function ListAdmin() {
   const [comparativaForm, setComparativaForm] = useState<ProveedorComparativa[] | null>(null);
   const [selectedMobilePedidoId, setSelectedMobilePedidoId] = useState<string | null>(null);
   const supabase = createClient();
+  const ocsEdicion = useOcsPorArticuloPic("general", editingPedido?.id);
+  const ocsVista = useOcsPorArticuloPic("general", verInfo?.id);
+  const ocsLista = useOcsListaPic("general");
 
   const mobileBtnBase =
     "w-full min-h-[40px] px-3 py-2 text-xs font-semibold rounded-lg shadow-sm transition active:scale-[0.98] touch-manipulation";
@@ -1408,6 +1417,7 @@ export default function ListAdmin() {
            onEdit={abrirEdicionPedido}
            onDelete={eliminarPedido}
            canEdit={canEdit}
+           ocsPorPedido={ocsLista}
          />
          <div className="hidden lg:block overflow-x-auto max-h-[70vh] overflow-y-auto">
            <table className="min-w-full table-auto border-collapse text-xs leading-snug">
@@ -1426,13 +1436,10 @@ export default function ListAdmin() {
                  <th className={tableHeaderClass}>Comprador</th>
                  <th className={tableHeaderClass}>Notas</th>
                  <th className={tableHeaderClass}>Aprueba</th>
-                 <th className={tableHeaderClass}>OC</th>
                  <th className={tableHeaderClass}>Proveedor selec.</th>
                  <th className={tableHeaderClass}>Fecha confirm.</th>
                  <th className={tableHeaderClass}>Fecha prometida</th>
                  <th className={tableHeaderClass}>Fecha entrega</th>
-                 <th className={tableHeaderClass}>Rto</th>
-                 <th className={tableHeaderClass}>Fact</th>
                  
           </tr>
         </thead>
@@ -1543,6 +1550,10 @@ export default function ListAdmin() {
                             <td className="px-2 py-1 font-medium">
                               {a.articulo}
                               <ArticuloImagenesThumbs paths={a.imagenes} />
+                              <ArticuloOcAsignada
+                                compact
+                                ordenes={ocsLista.get(String(pedido.id))?.get(idx)}
+                              />
                             </td>
                              <td className="px-2 py-1 text-gray-700">
                                {a.descripcion && a.descripcion.length > 30 
@@ -1606,14 +1617,11 @@ export default function ListAdmin() {
                   </span>
                 </div>
               </td>
-              <td className="px-4 py-3 border-b border-gray-200 align-top text-center text-orange-600 font-medium">{pedido.oc}</td>
               <td className="px-4 py-3 border-b border-gray-200 align-top text-center text-orange-600 font-medium">{renderValue(pedido.proveedor_selec)}</td>
              
               <td className="px-4 py-3 border-b border-gray-200 align-top text-center">{formatDate(pedido.fecha_conf)}</td>
               <td className="px-4 py-3 border-b border-gray-200 align-top text-center">{formatDate(pedido.fecha_prom)}</td>
               <td className="px-4 py-3 border-b border-gray-200 align-top text-center">{formatDate(pedido.fecha_ent)}</td>
-              <td className="px-4 py-3 border-b border-gray-200 align-top text-center">{pedido.rto}</td>
-              <td className="px-4 py-3 border-b border-gray-200 align-top text-center">{pedido.fac}</td>
              
               
             
@@ -1675,6 +1683,7 @@ export default function ListAdmin() {
                               </button>
                             )}
                           </div>
+                          <ArticuloOcAsignada ordenes={ocsEdicion.get(index)} />
                           <div className="grid grid-cols-2 gap-2 mb-2">
                             <div className="text-gray-600 text-xs">Cant. sol: {art.cant}</div>
                             <div className="text-gray-600 text-xs">Stock: {art.cant_exist}</div>
@@ -2308,6 +2317,8 @@ export default function ListAdmin() {
                       <thead>
                         <tr className="border-b border-gray-200">
                           <th className="px-2 py-1 text-left text-gray-600 font-semibold">Artículo</th>
+                          <th className="px-2 py-1 text-left text-gray-600 font-semibold">Proveedor</th>
+                          <th className="px-2 py-1 text-left text-gray-600 font-semibold">OC</th>
                           <th className="px-2 py-1 text-left text-gray-600 font-semibold">Descripción</th>
                           <th className="px-2 py-1 text-left text-gray-600 font-semibold">Cantidad</th>
                           <th className="px-2 py-1 text-left text-gray-600 font-semibold">Stock</th>
@@ -2321,6 +2332,12 @@ export default function ListAdmin() {
                             <td className="px-2 py-1 font-medium">
                               {a.articulo}
                               <ArticuloImagenesThumbs paths={a.imagenes} />
+                            </td>
+                            <td className="px-2 py-1">
+                              <ProveedorOcCelda ordenes={ocsVista.get(idx)} />
+                            </td>
+                            <td className="px-2 py-1">
+                              <NumeroOcCelda ordenes={ocsVista.get(idx)} />
                             </td>
                             <td className="px-2 py-1 text-gray-700 max-w-xs">
                               <div className="break-words">

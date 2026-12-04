@@ -7,6 +7,8 @@ import {
   type HistoricoEstadoEntry,
 } from "@/lib/historico-estado-pedidos-productivos";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
+import { ArticuloOcAsignada } from "@/components/pedidos/articulo-oc-asignada";
+import type { OcArticuloPic } from "@/lib/oc-por-articulo-pic";
 import { DocumentoPedidoLink } from "@/components/pedidos/documento-pedido-link";
 
 type ArticuloComparativa = {
@@ -83,6 +85,7 @@ type Props = {
   onComparativa: (pedido: PedidoMobile) => void;
   onDelete: (pedido: PedidoMobile) => void;
   canEdit?: boolean;
+  ocsPorPedido?: Map<string, Map<number, OcArticuloPic[]>>;
 };
 
 function estadoBadgeClass(estado: string): string {
@@ -185,6 +188,7 @@ export default function PedidosProductivosAdminMobileList({
   onComparativa,
   onDelete,
   canEdit = true,
+  ocsPorPedido,
 }: Props) {
   if (pedidos.length === 0) {
     return (
@@ -228,6 +232,10 @@ export default function PedidosProductivosAdminMobileList({
                     className="text-xs bg-slate-50 px-2 py-1.5 rounded border border-gray-100"
                   >
                     <div className="font-medium text-slate-800">{art.articulo}</div>
+                    <ArticuloOcAsignada
+                      compact
+                      ordenes={ocsPorPedido?.get(String(p.id))?.get(index)}
+                    />
                     <ArticuloImagenesThumbs paths={art.imagenes} />
                     <p className="text-[10px] text-slate-500 truncate">
                       {renderValue(art.descripcion)}
@@ -289,17 +297,12 @@ export default function PedidosProductivosAdminMobileList({
                 )}
               </span>
             </DetalleFila>
-            <DetalleFila label="OC">
-              <span className="text-orange-600">{renderValue(p.numero_oc)}</span>
-            </DetalleFila>
             <DetalleFila label="Prov. selecc.">
               <span className="text-orange-600">{renderValue(p.proveedor_seleccionado)}</span>
             </DetalleFila>
             <DetalleFila label="Confirmado">{formatDate(p.fecha_conf)}</DetalleFila>
             <DetalleFila label="Promesa">{formatDate(p.fecha_prom)}</DetalleFila>
             <DetalleFila label="Entregó">{formatDate(p.fecha_ent)}</DetalleFila>
-            <DetalleFila label="Fac">{renderValue(p.fac)}</DetalleFila>
-            <DetalleFila label="Rto">{renderValue(p.rto)}</DetalleFila>
           </div>
 
           <div className="space-y-1.5 bg-white rounded-lg p-3 border border-gray-200 shadow-sm">

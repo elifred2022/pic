@@ -7,6 +7,8 @@ import {
   type HistoricoEstadoEntry,
 } from "@/lib/historico-estado-pedidos-productivos";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
+import { ArticuloOcAsignada } from "@/components/pedidos/articulo-oc-asignada";
+import type { OcArticuloPic } from "@/lib/oc-por-articulo-pic";
 
 type ArticuloComparativa = {
   articulo: string;
@@ -92,6 +94,7 @@ type Props = {
   onEdit: (pedido: PedidoGeneralesMobile) => void;
   onDelete: (pedido: PedidoGeneralesMobile) => void;
   canEdit?: boolean;
+  ocsPorPedido?: Map<string, Map<number, OcArticuloPic[]>>;
 };
 
 function estadoBadgeClass(estado: string): string {
@@ -178,6 +181,7 @@ export default function PedidosGeneralesAdminMobileList({
   onEdit,
   onDelete,
   canEdit = true,
+  ocsPorPedido,
 }: Props) {
   if (pedidos.length === 0) {
     return (
@@ -221,6 +225,10 @@ export default function PedidosGeneralesAdminMobileList({
                       {a.articulo}
                       <ArticuloImagenesThumbs paths={a.imagenes} />
                     </p>
+                    <ArticuloOcAsignada
+                      compact
+                      ordenes={ocsPorPedido?.get(String(p.id))?.get(idx)}
+                    />
                     <p className="text-gray-600 text-xs">Desc: {renderValue(a.descripcion)}</p>
                     <p className="text-gray-600">Cant: {Number(a.cant) || 0}</p>
                     <p className="text-gray-600">Stock: {Number(a.cant_exist) || 0}</p>
@@ -271,9 +279,6 @@ export default function PedidosGeneralesAdminMobileList({
                 )}
               </span>
             </DetalleFila>
-            <DetalleFila label="OC">
-              <span className="text-orange-600">{p.oc}</span>
-            </DetalleFila>
             <DetalleFila label="Proveedor selec.">
               <span className="text-orange-600">{renderValue(p.proveedor_selec)}</span>
             </DetalleFila>
@@ -284,8 +289,6 @@ export default function PedidosGeneralesAdminMobileList({
             <DetalleFila label="Fecha confirm">{formatDate(p.fecha_conf)}</DetalleFila>
             <DetalleFila label="Fecha prometida">{formatDate(p.fecha_prom)}</DetalleFila>
             <DetalleFila label="Fecha entrega">{formatDate(p.fecha_ent)}</DetalleFila>
-            <DetalleFila label="Rto">{p.rto}</DetalleFila>
-            <DetalleFila label="Fact">{p.fac}</DetalleFila>
             <DetalleFila label="Prov. 1">
               {renderValue(p.prov_uno)} — {renderValue(p.cost_prov_uno)} (Subt: {p.subt_prov1})
             </DetalleFila>
