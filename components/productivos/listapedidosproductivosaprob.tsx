@@ -16,6 +16,7 @@ import {
   parseHistoricoEstado,
   type HistoricoEstadoEntry,
 } from "@/lib/historico-estado-pedidos-productivos";
+import { CampoProveedorSeleccionadoProductivo } from "@/components/productivos/campo-proveedor-seleccionado";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
 import { DocumentoPedidoLink } from "@/components/pedidos/documento-pedido-link";
 import NuevoPicProductivoAlertListener, {
@@ -966,11 +967,14 @@ const handleUpdatePedido = async () => {
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Proveedor Seleccionado:</label>
-                  <input
-                    type="text"
-                    className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg bg-white text-gray-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                    value={formData.proveedor_seleccionado || ""}
-                    onChange={(e) => setFormData({ ...formData, proveedor_seleccionado: e.target.value })}
+                  <CampoProveedorSeleccionadoProductivo
+                    estado={formData.estado}
+                    valor={formData.proveedor_seleccionado || ""}
+                    comparativa={comparativaPedido.comparativa_prov}
+                    placeholder=""
+                    onChange={(value) =>
+                      setFormData({ ...formData, proveedor_seleccionado: value })
+                    }
                   />
                 </div>
               </div>
