@@ -19,7 +19,7 @@ import {
 import { CampoProveedorSeleccionadoProductivo } from "@/components/productivos/campo-proveedor-seleccionado";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
 import { ArticuloOcAsignada } from "@/components/pedidos/articulo-oc-asignada";
-import { useOcsPorArticuloPic } from "@/hooks/use-ocs-por-articulo-pic";
+import { useOcsPorArticuloPic, useOcsListaPic } from "@/hooks/use-ocs-por-articulo-pic";
 import { DocumentoPedidoLink } from "@/components/pedidos/documento-pedido-link";
 import NuevoPicProductivoAlertListener, {
   NUEVO_PIC_PRODUCTIVO_EVENT,
@@ -149,6 +149,7 @@ export default function ListaPedidosProductivosAprob() {
     const [formData, setFormData] = useState<Partial<Pedido>>({});
     const supabase = createClient();
     const ocsComparativa = useOcsPorArticuloPic("productivo", comparativaPedido?.id);
+    const ocsLista = useOcsListaPic("productivo");
 
     const enriquecerPedidosConArticulos = async (pedidos: Pedido[]): Promise<Pedido[]> => {
       const codints = [
@@ -621,13 +622,10 @@ const handleUpdatePedido = async () => {
                 <th className={thClass}>Supervisado</th>
                 <th className={thClass}>Comprador</th>
                 <th className={thClass}>Aprueba</th>
-                <th className={thClass}>OC</th>
                 <th className={thClass}>Prov. Selecc.</th>
                 <th className={thClass}>Confirmado</th>
                 <th className={thClass}>Promesa</th>
                 <th className={thClass}>Entregó</th>
-                <th className={thClass}>Fac</th>
-                <th className={thClass}>Rto</th>
               </tr>
             </thead>
                          <tbody>
@@ -680,6 +678,7 @@ const handleUpdatePedido = async () => {
                          {p.articulos.map((a, idx) => (
                            <div key={idx} className="bg-slate-50 px-1.5 py-1 rounded border border-gray-100">
                              <div className="font-medium text-slate-800 truncate" title={a.articulo}>{a.articulo}</div>
+                            <ArticuloOcAsignada compact ordenes={ocsLista.get(String(p.id))?.get(idx)} />
                              <ArticuloImagenesThumbs paths={a.imagenes} />
                              <div className="text-[10px] text-slate-500 truncate">{a.descripcion || "-"}</div>
                              <div className="text-[10px] text-slate-600 flex flex-wrap gap-x-2">
@@ -726,13 +725,10 @@ const handleUpdatePedido = async () => {
                       </span>
                     </div>
                   </td>
-                   <td className={`${tdClass} whitespace-nowrap text-orange-600 font-medium tabular-nums`}>{p.numero_oc || "-"}</td>
                    <td className={`${tdClass} max-w-[9rem] truncate text-orange-600 font-medium`} title={p.proveedor_seleccionado || undefined}>{p.proveedor_seleccionado || "-"}</td>
                    <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>{formatDate(p.fecha_conf)}</td>
                    <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>{formatDate(p.fecha_prom)}</td>
                    <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>{formatDate(p.fecha_ent)}</td>
-                   <td className={`${tdClass} whitespace-nowrap`}>{p.fac || "-"}</td>
-                   <td className={`${tdClass} whitespace-nowrap`}>{p.rto || "-"}</td>
                  </tr>
                ))}
              </tbody>

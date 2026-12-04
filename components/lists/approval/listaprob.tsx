@@ -17,8 +17,8 @@ import {
   type HistoricoEstadoEntry,
 } from "@/lib/historico-estado-pedidos-productivos";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
-import { NumeroOcCelda, ProveedorOcCelda } from "@/components/pedidos/articulo-oc-asignada";
-import { useOcsPorArticuloPic } from "@/hooks/use-ocs-por-articulo-pic";
+import { ArticuloOcAsignada, NumeroOcCelda, ProveedorOcCelda } from "@/components/pedidos/articulo-oc-asignada";
+import { useOcsPorArticuloPic, useOcsListaPic } from "@/hooks/use-ocs-por-articulo-pic";
 import NuevoPicGeneralAlertListener, {
   NUEVO_PIC_GENERAL_EVENT,
 } from "@/components/realtime/nuevopicgeneralalertlistener";
@@ -123,6 +123,7 @@ export default function ListAprob() {
   const [formData, setFormData] = useState<Partial<Pedido>>({});
   const supabase = createClient();
   const ocsPedido = useOcsPorArticuloPic("general", editingPedido?.id);
+  const ocsLista = useOcsListaPic("general");
 
   const puedeVerAdjuntos = canViewAdjuntosCompras(userEmail, userRol);
   const presupuestoUrls = useComparativaPresupuestoUrls(
@@ -482,13 +483,10 @@ export default function ListAprob() {
                 <th className={thClass}>Controlado/Revisado</th>
                 <th className={thClass}>Comprador</th>
                 <th className={thClass}>Aprueba</th>
-                <th className={thClass}>OC</th>
                 <th className={thClass}>Proveedor selec.</th>
                 <th className={thClass}>Fecha confirm.</th>
                 <th className={thClass}>Fecha prometida</th>
                 <th className={thClass}>Fecha entrega</th>
-                <th className={thClass}>Rto</th>
-                <th className={thClass}>Fact</th>
               </tr>
             </thead>
             <tbody>
@@ -582,6 +580,10 @@ export default function ListAprob() {
                                 <td className="px-1 py-0.5 font-medium">
                                   {a.articulo}
                                   <ArticuloImagenesThumbs paths={a.imagenes} />
+                                  <ArticuloOcAsignada
+                                    compact
+                                    ordenes={ocsLista.get(String(pedido.id))?.get(idx)}
+                                  />
                                 </td>
                                 <td className="px-1 py-0.5 text-slate-600 max-w-32 break-words leading-tight">
                                   {a.descripcion && a.descripcion.length > 30
@@ -638,13 +640,10 @@ export default function ListAprob() {
                       </span>
                     </div>
                   </td>
-                  <td className={`${tdClass} whitespace-nowrap text-orange-600 font-medium tabular-nums`}>{pedido.oc}</td>
                   <td className={`${tdClass} max-w-[9rem] truncate text-orange-600 font-medium`} title={renderValue(pedido.proveedor_selec)}>{renderValue(pedido.proveedor_selec)}</td>
                   <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>{formatDate(pedido.fecha_conf)}</td>
                   <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>{formatDate(pedido.fecha_prom)}</td>
                   <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>{formatDate(pedido.fecha_ent)}</td>
-                  <td className={`${tdClass} whitespace-nowrap`}>{pedido.rto || ""}</td>
-                  <td className={`${tdClass} whitespace-nowrap`}>{pedido.fac || ""}</td>
                 </tr>
               ))}
             </tbody>

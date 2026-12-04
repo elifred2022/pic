@@ -12,6 +12,8 @@ import {
   type HistoricoEstadoEntry,
 } from "@/lib/historico-estado-pedidos-productivos";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
+import { ArticuloOcAsignada } from "@/components/pedidos/articulo-oc-asignada";
+import { useOcsListaPic } from "@/hooks/use-ocs-por-articulo-pic";
 import { fetchCurrentUserNombre } from "@/lib/user-rol";
 import NuevoPicProductivoAlertListener, {
   NUEVO_PIC_PRODUCTIVO_EVENT,
@@ -77,6 +79,7 @@ export default function ListaPedidosProductivos() {
     const [ocultarCotizados, setOcultarCotizados] = useState(false);
     const [ocultarEntregoParcial, setOcultarEntregoParcial] = useState(false);
     const supabase = createClient();
+    const ocsLista = useOcsListaPic("productivo");
     const searchParams = useSearchParams();
     const editarAbiertoRef = useRef<string | null>(null);
 
@@ -556,13 +559,10 @@ export default function ListaPedidosProductivos() {
                 <th className={thClass}>Controlado/Revisado</th>
                 {isPanolUser && <th className={thClass}>Comprador</th>}
                 <th className={thClass}>Aprueba</th>
-                <th className={thClass}>OC</th>
                 <th className={thClass}>Proveedor seleccionado</th>
                 <th className={thClass}>Fecha confirm.</th>
                 <th className={thClass}>Fecha prometida</th>
                 <th className={thClass}>Fecha entrega</th>
-                <th className={thClass}>FAC</th>
-                <th className={thClass}>RTO</th>
               </tr>
             </thead>
             <tbody>
@@ -616,6 +616,10 @@ export default function ListaPedidosProductivos() {
                             <div className="font-medium text-slate-800 truncate" title={art.articulo}>
                               {art.articulo}
                             </div>
+                            <ArticuloOcAsignada
+                              compact
+                              ordenes={ocsLista.get(String(p.id))?.get(index)}
+                            />
                             <ArticuloImagenesThumbs paths={art.imagenes} />
                             <div className="text-[10px] text-slate-500 truncate">
                               {renderValue(art.descripcion)}
@@ -681,13 +685,10 @@ export default function ListaPedidosProductivos() {
                       </span>
                     </div>
                   </td>
-                  <td className={`${tdClass} whitespace-nowrap text-orange-600 font-medium tabular-nums`}>{p.numero_oc || "-"}</td>
                   <td className={`${tdClass} max-w-[9rem] truncate text-orange-600 font-medium`} title={p.proveedor_seleccionado || undefined}>{p.proveedor_seleccionado || "-"}</td>
                   <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>{formatDate(p.fecha_conf)}</td>
                   <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>{formatDate(p.fecha_prom)}</td>
                   <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>{formatDate(p.fecha_ent)}</td>
-                  <td className={`${tdClass} whitespace-nowrap`}>{p.fac || "-"}</td>
-                  <td className={`${tdClass} whitespace-nowrap`}>{p.rto || "-"}</td>
                 </tr>
               ))}
             </tbody>

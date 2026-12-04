@@ -16,6 +16,8 @@ import {
   type HistoricoEstadoEntry,
 } from "@/lib/historico-estado-pedidos-productivos";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
+import { ArticuloOcAsignada } from "@/components/pedidos/articulo-oc-asignada";
+import { useOcsListaPic } from "@/hooks/use-ocs-por-articulo-pic";
 import { fetchCurrentUserNombre } from "@/lib/user-rol";
 
 type Pedido = {
@@ -69,6 +71,7 @@ export default function ListPanolProductosGenerales() {
   const [ocultarEntregoParcial, setOcultarEntregoParcial] = useState(false);
   const [formData, setFormData] = useState<Partial<Pedido>>({});
   const supabase = createClient();
+  const ocsLista = useOcsListaPic("general");
   const router = useRouter();
   const searchParams = useSearchParams();
   const editarAbiertoRef = useRef<string | null>(null);
@@ -426,13 +429,10 @@ function renderValue(value: unknown): string {
                 <th className={thClass}>Controlado/Revisado</th>
                 <th className={thClass}>Comprador</th>
                 <th className={thClass}>Aprueba</th>
-                <th className={thClass}>OC</th>
                 <th className={thClass}>Proveedor selec.</th>
                 <th className={thClass}>Fecha confirm.</th>
                 <th className={thClass}>Fecha prometida</th>
                 <th className={thClass}>Fecha entrega</th>
-                <th className={thClass}>Rto</th>
-                <th className={thClass}>Fact</th>
           </tr>
         </thead>
        <tbody>
@@ -498,6 +498,10 @@ function renderValue(value: unknown): string {
                                  <td className="px-1 py-0.5 font-medium">
                                    {a.articulo}
                                    <ArticuloImagenesThumbs paths={a.imagenes} />
+                                   <ArticuloOcAsignada
+                                     compact
+                                     ordenes={ocsLista.get(String(pedido.id))?.get(idx)}
+                                   />
                                  </td>
                                  <td className="px-1 py-0.5 text-slate-600">{a.descripcion}</td>
                                  <td className="px-1 py-0.5 text-center font-semibold">{a.cant}</td>
@@ -543,13 +547,10 @@ function renderValue(value: unknown): string {
                       </span>
                     </div>
                   </td>
-                  <td className={`${tdClass} whitespace-nowrap text-orange-600 font-medium tabular-nums`}>{pedido.oc}</td>
                   <td className={`${tdClass} max-w-[9rem] truncate text-orange-600 font-medium`} title={renderValue(pedido.proveedor_selec)}>{renderValue(pedido.proveedor_selec)}</td>
                   <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>{formatDate(pedido.fecha_conf)}</td>
                   <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>{formatDate(pedido.fecha_prom)}</td>
                   <td className={`${tdClass} whitespace-nowrap tabular-nums text-slate-600`}>{formatDate(pedido.fecha_ent)}</td>
-                  <td className={`${tdClass} whitespace-nowrap`}>{pedido.rto || ""}</td>
-                  <td className={`${tdClass} whitespace-nowrap`}>{pedido.fac || ""}</td>
     </tr>
   ))}
 </tbody>
@@ -613,7 +614,13 @@ function renderValue(value: unknown): string {
                       <tbody>
                         {editingPedido.articulos.map((a, idx: number) => (
                           <tr key={idx} className="border-b border-gray-100 last:border-b-0">
-                            <td className="px-3 py-2 font-medium text-gray-800">{a.articulo}</td>
+                            <td className="px-3 py-2 font-medium text-gray-800">
+                              {a.articulo}
+                              <ArticuloOcAsignada
+                                compact
+                                ordenes={ocsLista.get(String(editingPedido.id))?.get(idx)}
+                              />
+                            </td>
                             <td className="px-3 py-2 text-gray-700">{a.descripcion}</td>
                             <td className="px-3 py-2 text-center font-semibold text-gray-800">{a.cant}</td>
                             <td className="px-3 py-2 text-center text-gray-700">{a.cant_exist}</td>
