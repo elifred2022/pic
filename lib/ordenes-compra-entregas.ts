@@ -263,6 +263,88 @@ export function getFacturasRecepcionArticulo(
     .filter((fc, i, arr) => arr.indexOf(fc) === i);
 }
 
+export type RecepcionArticuloLinea = {
+  fecha: string | null;
+  remitos: number[];
+  facturas: number[];
+  /** Cantidad ingresada en esta recepción (no el acumulado de la línea). */
+  cantidad: number;
+};
+
+/**
+ * Una línea por recepción del artículo.
+ * En formato de eventos, cada entrega no anulada que incluye el artículo.
+ * En formato legacy, una sola línea si hay cantidad entregada, con remito y factura de la orden.
+ */
+export function listarRecepcionesArticulo(
+  entregas: unknown,
+  articuloId: string,
+  index: number,
+  ordenRt?: unknown,
+  ordenFc?: unknown,
+  ordenFactPath?: unknown
+): RecepcionArticuloLinea[] {
+  const esEventos =
+    Array.isArray(entregas) &&
+    entregas.length > 0 &&
+    isEntregaRegistro(entregas[0]);
+
+  if (esEventos) {
+    const idNorm = normalizeArticuloId(articuloId);
+    const lineas: RecepcionArticuloLinea[] = [];
+
+    for (const raw of entregas) {
+      const reg = parseEntregaRegistro(raw);
+      if (!reg || reg.anulado) continue;
+
+      let cantidad = 0;
+      let matched = false;
+      for (const item of reg.items) {
+        if (normalizeArticuloId(item.articulo_id) === idNorm) {
+          cantidad += item.cantidad_entregada;
+          matched = true;
+        }
+      }
+      if (!matched && !idNorm && reg.items[index]) {
+        cantidad += reg.items[index].cantidad_entregada;
+        matched = true;
+      }
+      if (!matched || cantidad <= 0) continue;
+
+      lineas.push({
+        fecha: reg.fecha_entrega,
+        remitos: reg.rt === null ? [] : [reg.rt],
+        facturas: reg.fc === null ? [] : [reg.fc],
+        cantidad,
+      });
+    }
+
+    return lineas;
+  }
+
+  if (!Array.isArray(entregas) || entregas.length === 0) return [];
+
+  const cantidad = parseEntregaLegacy(entregas[index]).entregadas ?? 0;
+  if (cantidad <= 0) return [];
+
+  const facturas = parseFacturasFromOrden({
+    fc: ordenFc,
+    fact_path: ordenFactPath,
+  })
+    .map((item) => item.fc)
+    .filter((fc): fc is number => fc !== null)
+    .filter((fc, i, arr) => arr.indexOf(fc) === i);
+
+  return [
+    {
+      fecha: null,
+      remitos: coerceRtArray(ordenRt),
+      facturas,
+      cantidad,
+    },
+  ];
+}
+
 export function formatFacturasRecepcion(facturas: number[]): string {
   return facturas.length > 0 ? facturas.join(", ") : "";
 }

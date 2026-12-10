@@ -47,6 +47,8 @@ export type OrdenCompraConsulta = {
   proveedor?: string | null;
   articulos?: ArticuloOrdenConsulta[] | null;
   entregas?: unknown;
+  /** Fecha de entrega de la orden, usada si la recepción no trae la suya. */
+  fecha_entrega?: string | null;
   /** JSONB array de remitos de recepción, ej. [1001, 1002] */
   rt?: unknown;
   fc?: unknown;
@@ -253,6 +255,24 @@ function totalLinea(item: ArticuloOrdenConsulta, cantidad: number): number {
   const total = Number(item.total);
   if (Number.isFinite(total) && total !== 0) return total;
   return costoUnitarioLinea(item) * cantidad;
+}
+
+/** Precios de la línea de compra: lista, descuento % y unitario ya descontado. */
+export function preciosLineaArticulo(item: ArticuloOrdenConsulta): {
+  costoUnitario: number;
+  descuento: number;
+  precioConDescuento: number;
+} {
+  const cantidad = Number(item.cantidad) || 0;
+  const costoUnitario = precioUnitarioLinea(item);
+  const descuento = descuentoLinea(item);
+  const total = totalLinea(item, cantidad);
+  return {
+    costoUnitario,
+    descuento,
+    precioConDescuento:
+      cantidad > 0 ? total / cantidad : costoUnitarioLinea(item),
+  };
 }
 
 function resolvePicDisplay(articuloId: string): string {
