@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Download, ShoppingCart } from "lucide-react";
-import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/client";
+import { VerMasLista } from "@/components/lists/ver-mas-lista";
+import { PEDIDOS_VISIBLES_INICIAL } from "@/lib/lista-pedidos";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -104,6 +105,8 @@ export function ConsultaOrdenesCompra() {
   const [filtroProveedor, setFiltroProveedor] = useState("todos");
   const [filtroCodCta, setFiltroCodCta] = useState("todos");
   const [exportando, setExportando] = useState(false);
+  const [cargandoMas, setCargandoMas] = useState(false);
+  const [filasVisibles, setFilasVisibles] = useState(PEDIDOS_VISIBLES_INICIAL);
   const [ocultarCumplidos, setOcultarCumplidos] = useState(false);
   const [ocultarPendientes, setOcultarPendientes] = useState(false);
   const [ocultarEntregoParcial, setOcultarEntregoParcial] = useState(false);
@@ -176,14 +179,20 @@ export function ConsultaOrdenesCompra() {
   }, [busqueda, hasMounted]);
 
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (vigente: () => boolean) => {
+    const all: OrdenCompraConsultaOc[] = [];
+    let sectorMap: Record<string, string> = {};
+    let solicitaMap: Record<string, string> = {};
+    const vistosProd = new Set<string>();
+    const vistosGen = new Set<string>();
+
     try {
       setLoading(true);
+      setCargandoMas(true);
       setError(null);
 
       const pageSize = 1000;
       let from = 0;
-      const all: OrdenCompraConsultaOc[] = [];
 
       while (true) {
         const { data, error: fetchError } = await supabase
@@ -194,40 +203,79 @@ export function ConsultaOrdenesCompra() {
           .order("fecha", { ascending: false })
           .range(from, from + pageSize - 1);
 
+        if (!vigente()) return;
         if (fetchError) throw fetchError;
 
         const batch = (data as OrdenCompraConsultaOc[]) || [];
         all.push(...batch);
 
+        const { productivoIds, generalIds } = recopilarIdsPedidosConsultaOc(batch);
+        const nuevosProd = productivoIds.filter((id) => !vistosProd.has(id));
+        const nuevosGen = generalIds.filter((id) => !vistosGen.has(id));
+        nuevosProd.forEach((id) => vistosProd.add(id));
+        nuevosGen.forEach((id) => vistosGen.add(id));
+
+        const [productivos, generales] = await Promise.all([
+          fetchPedidosPorIds(supabase, "pedidos_productivos", nuevosProd),
+          fetchPedidosPorIds(supabase, "pic", nuevosGen),
+        ]);
+        if (!vigente()) return;
+
+        sectorMap = {
+          ...sectorMap,
+          ...mapearSectoresPedidosConsultaOc(productivos, generales),
+        };
+        solicitaMap = {
+          ...solicitaMap,
+          ...mapearSolicitudesPedidosConsultaOc(productivos, generales),
+        };
+        setOrdenes([...all]);
+        setSectorPorPedido(sectorMap);
+        setSolicitaPorPedido(solicitaMap);
+        setLoading(false);
+
         if (batch.length < pageSize) break;
         from += pageSize;
       }
-
-      const { productivoIds, generalIds } = recopilarIdsPedidosConsultaOc(all);
-      const [productivos, generales] = await Promise.all([
-        fetchPedidosPorIds(supabase, "pedidos_productivos", productivoIds),
-        fetchPedidosPorIds(supabase, "pic", generalIds),
-      ]);
-
-      setSectorPorPedido(mapearSectoresPedidosConsultaOc(productivos, generales));
-      setSolicitaPorPedido(
-        mapearSolicitudesPedidosConsultaOc(productivos, generales)
-      );
-      setOrdenes(all);
     } catch (err) {
+      if (!vigente()) return;
       console.error("Error cargando consulta de órdenes:", err);
-      setError("No se pudieron cargar las órdenes de compra.");
-      setOrdenes([]);
-      setSectorPorPedido({});
-      setSolicitaPorPedido({});
+      if (all.length === 0) {
+        setError("No se pudieron cargar las órdenes de compra.");
+        setOrdenes([]);
+        setSectorPorPedido({});
+        setSolicitaPorPedido({});
+      }
     } finally {
-      setLoading(false);
+      if (vigente()) {
+        setLoading(false);
+        setCargandoMas(false);
+      }
     }
   }, [supabase]);
 
   useEffect(() => {
-    fetchData();
+    let cancelled = false;
+    void fetchData(() => !cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [fetchData]);
+
+  useEffect(() => {
+    setFilasVisibles(PEDIDOS_VISIBLES_INICIAL);
+  }, [
+    busqueda,
+    fechaDesde,
+    fechaHasta,
+    filtroSector,
+    filtroProveedor,
+    filtroCodCta,
+    ocultarCumplidos,
+    ocultarPendientes,
+    ocultarEntregoParcial,
+    ocultarAnulados,
+  ]);
 
   const filasFiltradas = useMemo(() => {
     const porFecha = filtrarOrdenesConsultaOcPorFecha(
@@ -326,11 +374,12 @@ export function ConsultaOrdenesCompra() {
     [filtrados]
   );
 
-  const descargarExcel = useCallback(() => {
+  const descargarExcel = useCallback(async () => {
     if (filtrados.length === 0) return;
 
     try {
       setExportando(true);
+      const XLSX = await import("xlsx");
 
       const headers = [
         "estado",
@@ -591,7 +640,9 @@ export function ConsultaOrdenesCompra() {
               type="button"
               size="sm"
               onClick={descargarExcel}
-              disabled={exportando || loading || filtrados.length === 0}
+              disabled={
+                exportando || loading || cargandoMas || filtrados.length === 0
+              }
               className="h-8 bg-green-600 text-xs hover:bg-green-700"
             >
               <Download className="mr-1.5 h-3.5 w-3.5" aria-hidden />
@@ -609,6 +660,10 @@ export function ConsultaOrdenesCompra() {
             No hay órdenes para mostrar.
           </p>
         ) : (
+          <div>
+            {cargandoMas && (
+              <p className="px-1 pb-2 text-xs text-slate-500">Cargando el resto…</p>
+            )}
           <div className="overflow-x-auto rounded-lg border border-gray-200">
             <table className="w-full table-auto text-[11px] leading-snug sm:text-xs">
               <thead className="bg-slate-100 text-left text-slate-700">
@@ -634,7 +689,7 @@ export function ConsultaOrdenesCompra() {
                 </tr>
               </thead>
               <tbody>
-                {filtrados.map((row: ConsultaOrdenCompraFila) => (
+                {filtrados.slice(0, filasVisibles).map((row: ConsultaOrdenCompraFila) => (
                   <tr
                     key={row.key}
                     className="border-t border-gray-100 hover:bg-slate-50/80"
@@ -740,6 +795,12 @@ export function ConsultaOrdenesCompra() {
                 </tr>
               </tfoot>
             </table>
+          </div>
+          <VerMasLista
+            visibles={filasVisibles}
+            total={filtrados.length}
+            onMas={() => setFilasVisibles((n) => n + PEDIDOS_VISIBLES_INICIAL)}
+          />
           </div>
         )}
       </div>

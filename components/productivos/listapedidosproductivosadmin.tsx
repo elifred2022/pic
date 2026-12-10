@@ -5,6 +5,12 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/client";
+import {
+  cargarListaProductivos,
+  conComparativaProv,
+  PEDIDOS_VISIBLES_INICIAL,
+} from "@/lib/lista-pedidos";
+import { VerMasLista } from "@/components/lists/ver-mas-lista";
 import PedidosProductivosAdminMobileList from "@/components/productivos/PedidosProductivosAdminMobileList";
 import { CampoProveedorSeleccionadoProductivo } from "@/components/productivos/campo-proveedor-seleccionado";
 import { OcBackLink } from "@/components/ordenes-compra/oc-back-link";
@@ -241,6 +247,10 @@ export default function ListaPedidosProductivosAdmin() {
    const [comparativaOc, setComparativaOc] = useState<OcVolver | null>(null);
    const comparativaAbiertaRef = useRef<string | null>(null);
    const [search, setSearch] = useState("");
+   const [filasVisibles, setFilasVisibles] = useState(PEDIDOS_VISIBLES_INICIAL);
+   useEffect(() => {
+     setFilasVisibles(PEDIDOS_VISIBLES_INICIAL);
+   }, [search]);
     const [pedidos, setPedidos] = useState<Pedido[]>([]);
     const [editingPedido, setEditingPedido] = useState<Pedido | null>(null); //modal edicion
     const [ocultarCumplidos, setOcultarCumplidos] = useState(false);
@@ -362,15 +372,12 @@ export default function ListaPedidosProductivosAdmin() {
         return;
       }
   
-      const { data, error } = await supabase
-        .from("pedidos_productivos")
-        .select("*")
-        //.eq("uuid", user.id); // 👈 Filtra por usuario logueado
-  
-      if (error) console.error("Error cargando pedidos:", error);
-      else if (data) {
+      try {
+        const data = await cargarListaProductivos<Pedido>(supabase);
         const pedidosEnriquecidos = await enriquecerPedidosConCodProvSug(data);
         setPedidos(pedidosEnriquecidos);
+      } catch (error) {
+        console.error("Error cargando pedidos:", error);
       }
     };
   
@@ -707,11 +714,15 @@ export default function ListaPedidosProductivosAdmin() {
     setErrorNuevoArticulo(null);
   };
 
-  const abrirEdicionPedido = (p: Pedido) => {
+  const abrirEdicionPedido = async (p: Pedido) => {
+    const completo = await conComparativaProv(supabase, "pedidos_productivos", p);
+    if (completo !== p) {
+      setPedidos((prev) => prev.map((item) => (item.id === completo.id ? completo : item)));
+    }
     limpiarAltaArticulo();
-    setEditingPedido(p);
-    setFormData(p);
-    initComparativaForm(p);
+    setEditingPedido(completo);
+    setFormData(completo);
+    initComparativaForm(completo);
   };
 
   const quitarArticuloEdicion = (index: number) => {
@@ -879,7 +890,11 @@ export default function ListaPedidosProductivosAdmin() {
     const oc = await resolveOcParaPedido({ id: p.id, numero_oc: p.numero_oc });
     setComparativaOc(oc);
 
-    const pedidoEnriquecido = await enriquecerArticulosConCodProvSug(p);
+    const conComparativa = await conComparativaProv(supabase, "pedidos_productivos", p);
+    if (conComparativa !== p) {
+      setPedidos((prev) => prev.map((item) => (item.id === conComparativa.id ? conComparativa : item)));
+    }
+    const pedidoEnriquecido = await enriquecerArticulosConCodProvSug(conComparativa);
     setComparativaPedido(pedidoEnriquecido);
     setFormData(pedidoEnriquecido);
   };
@@ -1028,10 +1043,12 @@ export default function ListaPedidosProductivosAdmin() {
     } else {
       alert("Pedido eliminado");
       setSelectedMobilePedidoId((prev) => (prev === p.id ? null : prev));
-      const { data } = await supabase.from("pedidos_productivos").select("*");
-      if (data) {
+      try {
+        const data = await cargarListaProductivos<Pedido>(supabase);
         const pedidosEnriquecidos = await enriquecerPedidosConCodProvSug(data);
         setPedidos(pedidosEnriquecidos);
+      } catch (reloadError) {
+        console.error("Error cargando pedidos:", reloadError);
       }
     }
   };
@@ -1666,7 +1683,7 @@ const handleUpdatePedido = async () => {
 
           <div className="overflow-hidden rounded-lg border border-gray-200">
             <PedidosProductivosAdminMobileList
-              pedidos={filteredPedidos}
+              pedidos={filteredPedidos.slice(0, filasVisibles)}
               selectedId={selectedMobilePedidoId}
               onSelect={setSelectedMobilePedidoId}
               onClearSelection={() => setSelectedMobilePedidoId(null)}
@@ -1704,7 +1721,7 @@ const handleUpdatePedido = async () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredPedidos.map((p) => (
+                  {filteredPedidos.slice(0, filasVisibles).map((p) => (
                     <tr key={p.id} className="hover:bg-slate-50/80 even:bg-slate-50/40">
                       <td className={tdClass}>
                         <div className="flex flex-col gap-1">
@@ -1866,6 +1883,11 @@ const handleUpdatePedido = async () => {
                 </tbody>
               </table>
             </div>
+            <VerMasLista
+              visibles={filasVisibles}
+              total={filteredPedidos.length}
+              onMas={() => setFilasVisibles((n) => n + PEDIDOS_VISIBLES_INICIAL)}
+            />
           </div>
         </div>
       </div>

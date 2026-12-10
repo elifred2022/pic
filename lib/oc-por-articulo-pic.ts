@@ -111,7 +111,7 @@ export async function fetchOcsPorIndicePic(
 }
 
 /** Todas las órdenes de un origen, agrupadas por id de PIC y por índice de artículo. */
-export async function fetchOcsListaPic(
+async function cargarOcsListaPic(
   supabase: SupabaseClient,
   origen: OrigenPicOrden
 ): Promise<Map<string, Map<number, OcArticuloPic[]>>> {
@@ -164,4 +164,31 @@ export async function fetchOcsListaPic(
   }
 
   return resultado;
+}
+
+const listaPicCache = new Map<
+  OrigenPicOrden,
+  {
+    at: number;
+    promise: Promise<Map<string, Map<number, OcArticuloPic[]>>>;
+  }
+>();
+const LISTA_PIC_TTL_MS = 45_000;
+
+export function fetchOcsListaPic(
+  supabase: SupabaseClient,
+  origen: OrigenPicOrden
+): Promise<Map<string, Map<number, OcArticuloPic[]>>> {
+  const ahora = Date.now();
+  const guardada = listaPicCache.get(origen);
+  if (guardada && ahora - guardada.at < LISTA_PIC_TTL_MS) {
+    return guardada.promise;
+  }
+
+  const promise = cargarOcsListaPic(supabase, origen).catch((err) => {
+    listaPicCache.delete(origen);
+    throw err;
+  });
+  listaPicCache.set(origen, { at: ahora, promise });
+  return promise;
 }

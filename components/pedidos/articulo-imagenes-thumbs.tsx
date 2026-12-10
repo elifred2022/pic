@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
   getPresupuestoViewUrl,
@@ -16,10 +16,26 @@ export function ArticuloImagenesThumbs({ paths, className }: Props) {
   const supabase = useMemo(() => createClient(), []);
   const parsed = useMemo(() => parseArticuloImagenes(paths), [paths]);
   const [urls, setUrls] = useState<string[]>([]);
+  const [visible, setVisible] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (parsed.length === 0) {
-      setUrls([]);
+    const node = rootRef.current;
+    if (!node || parsed.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setVisible(true);
+      },
+      { rootMargin: "240px" }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [parsed.length]);
+
+  useEffect(() => {
+    if (!visible || parsed.length === 0) {
+      if (parsed.length === 0) setUrls([]);
       return;
     }
 
@@ -38,12 +54,12 @@ export function ArticuloImagenesThumbs({ paths, className }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [parsed, supabase]);
+  }, [visible, parsed, supabase]);
 
   if (parsed.length === 0) return null;
 
   return (
-    <div className={`mt-1 flex flex-wrap gap-1 ${className ?? ""}`}>
+    <div ref={rootRef} className={`mt-1 flex flex-wrap gap-1 ${className ?? ""}`}>
       {parsed.map((path, index) => {
         const url = urls[index];
         if (!url) {

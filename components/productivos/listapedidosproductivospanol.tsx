@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { cargarListaProductivos, PEDIDOS_VISIBLES_INICIAL } from "@/lib/lista-pedidos";
+import { VerMasLista } from "@/components/lists/ver-mas-lista";
 import { isPanolEmail } from "@/lib/panol-access";
 import {
   appendHistoricoEstado,
@@ -65,6 +67,10 @@ function toDateInputValue(dateString: string | null | undefined): string {
 
 export default function ListaPedidosProductivos() {
    const [search, setSearch] = useState("");
+   const [filasVisibles, setFilasVisibles] = useState(PEDIDOS_VISIBLES_INICIAL);
+   useEffect(() => {
+     setFilasVisibles(PEDIDOS_VISIBLES_INICIAL);
+   }, [search]);
     const [pedidos, setPedidos] = useState<Pedido[]>([]);
     const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(null);
     const [currentUserRol, setCurrentUserRol] = useState<string | null>(null);
@@ -205,17 +211,13 @@ export default function ListaPedidosProductivos() {
       setCurrentUserEmail(user.email ?? null);
       setCurrentUserRol(rol);
   
-      let query = supabase.from("pedidos_productivos").select("*");
-      if (!isPanolEmail(user.email, rol)) {
-        query = query.eq("uuid", user.id); // 👈 Filtra por usuario logueado
-      }
-
-      const { data, error } = await query;
-  
-      if (error) console.error("Error cargando pedidos:", error);
-      else if (data) {
+      const uuid = isPanolEmail(user.email, rol) ? undefined : user.id;
+      try {
+        const data = await cargarListaProductivos<Pedido>(supabase, uuid);
         const pedidosEnriquecidos = await enriquecerPedidosConCodProvSug(data);
         setPedidos(pedidosEnriquecidos);
+      } catch (error) {
+        console.error("Error cargando pedidos:", error);
       }
     };
   
@@ -566,7 +568,7 @@ export default function ListaPedidosProductivos() {
               </tr>
             </thead>
             <tbody>
-              {filteredPedidos.map((p) => (
+              {filteredPedidos.slice(0, filasVisibles).map((p) => (
                 <tr key={p.id} className="even:bg-slate-50/50 hover:bg-blue-50/40 transition-colors">
                   {isPanolUser && (
                     <td className={tdClass}>
@@ -694,6 +696,11 @@ export default function ListaPedidosProductivos() {
             </tbody>
           </table>
         </div>
+        <VerMasLista
+          visibles={filasVisibles}
+          total={filteredPedidos.length}
+          onMas={() => setFilasVisibles((n) => n + PEDIDOS_VISIBLES_INICIAL)}
+        />
       </div>
         </div>
       </div>

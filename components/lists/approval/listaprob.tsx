@@ -2,6 +2,12 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import {
+  cargarListaPic,
+  conComparativaProv,
+  PEDIDOS_VISIBLES_INICIAL,
+} from "@/lib/lista-pedidos";
+import { VerMasLista } from "@/components/lists/ver-mas-lista";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useOcVolver } from "@/hooks/use-oc-volver";
@@ -107,6 +113,10 @@ export default function ListAprob() {
   const { resolveOcParaPedido } = useOcVolver();
   const comparativaAbiertaRef = useRef<string | null>(null);
   const [search, setSearch] = useState("");
+  const [filasVisibles, setFilasVisibles] = useState(PEDIDOS_VISIBLES_INICIAL);
+  useEffect(() => {
+    setFilasVisibles(PEDIDOS_VISIBLES_INICIAL);
+  }, [search]);
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [editingPedido, setEditingPedido] = useState<Pedido | null>(null);
   const [comparativaOcId, setComparativaOcId] = useState<string | null>(null);
@@ -177,8 +187,14 @@ export default function ListAprob() {
     if (!pedido) return;
 
     comparativaAbiertaRef.current = comparativaId;
-    setEditingPedido(pedido);
-    setFormData(pedido);
+    void (async () => {
+      const completo = await conComparativaProv(supabase, "pic", pedido);
+      if (completo !== pedido) {
+        setPedidos((prev) => prev.map((p) => (p.id === completo.id ? completo : p)));
+      }
+      setEditingPedido(completo);
+      setFormData(completo);
+    })();
   }, [searchParams, pedidos]);
 
   // Para que no desactive checkbox al reset página - Al montar, leé localStorage
@@ -232,10 +248,11 @@ export default function ListAprob() {
   // Cargar datos
   useEffect(() => {
     const fetchPedidos = async () => {
-      const { data, error } = await supabase.from("pic").select("*")
-  
-      if (error) console.error("Error cargando pedidos:", error);
-      else setPedidos(data);
+      try {
+        setPedidos(await cargarListaPic<Pedido>(supabase));
+      } catch (error) {
+        console.error("Error cargando pedidos:", error);
+      }
     };
     fetchPedidos();
 
@@ -491,14 +508,19 @@ export default function ListAprob() {
               </tr>
             </thead>
             <tbody>
-              {filteredPedidos.map((pedido) => (
+              {filteredPedidos.slice(0, filasVisibles).map((pedido) => (
                 <tr key={pedido.id} className="even:bg-slate-50/50 hover:bg-blue-50/40 transition-colors">
                   <td className={tdClass}>
                     <div className="flex flex-col gap-1">
                       <button
                         className="px-2 py-1 bg-blue-50 text-blue-700 border border-blue-200 font-medium rounded hover:bg-blue-100 transition-colors text-[10px] whitespace-nowrap"
                         onClick={() => {
-                          setEditingPedido(pedido);
+                          void (async () => {
+                          const completo = await conComparativaProv(supabase, "pic", pedido);
+                          if (completo !== pedido) {
+                            setPedidos((prev) => prev.map((p) => (p.id === completo.id ? completo : p)));
+                          }
+                          setEditingPedido(completo);
                           setFormData({
                             created_at: pedido.created_at,
                             necesidad: pedido.necesidad,
@@ -526,6 +548,7 @@ export default function ListAprob() {
                             notas_comprador: pedido.notas_comprador,
                             comprador: pedido.comprador,
                           });
+                          })();
                         }}
                       >
                         Aprobar/Edit
@@ -650,6 +673,11 @@ export default function ListAprob() {
             </tbody>
           </table>
         </div>
+        <VerMasLista
+          visibles={filasVisibles}
+          total={filteredPedidos.length}
+          onMas={() => setFilasVisibles((n) => n + PEDIDOS_VISIBLES_INICIAL)}
+        />
       </div>
         </div>
       </div>
@@ -1014,8 +1042,11 @@ export default function ListAprob() {
                       alert("Actualizado correctamente");
                       setEditingPedido(null);
                       setFormData({});
-                      const { data } = await supabase.from("pic").select("*");
-                      if (data) setPedidos(data);
+                      try {
+                        setPedidos(await cargarListaPic<Pedido>(supabase));
+                      } catch (reloadError) {
+                        console.error("Error cargando pedidos:", reloadError);
+                      }
                     }
                   }}
                   className="px-6 py-3 bg-blue-600 text-white font-medium rounded-lg hover:bg-blue-700 transition-all duration-200"

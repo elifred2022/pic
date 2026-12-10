@@ -2,6 +2,12 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import {
+  cargarListaPic,
+  conComparativaProv,
+  PEDIDOS_VISIBLES_INICIAL,
+} from "@/lib/lista-pedidos";
+import { VerMasLista } from "@/components/lists/ver-mas-lista";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import * as XLSX from "xlsx";
@@ -175,6 +181,10 @@ export default function ListAdmin() {
   >({});
   const comparativaAbiertaRef = useRef<string | null>(null);
   const [search, setSearch] = useState("");
+  const [filasVisibles, setFilasVisibles] = useState(PEDIDOS_VISIBLES_INICIAL);
+  useEffect(() => {
+    setFilasVisibles(PEDIDOS_VISIBLES_INICIAL);
+  }, [search]);
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [editingPedido, setEditingPedido] = useState<Pedido | null>(null);
   const [verInfo, setVerInfo] = useState<Pedido | null>(null);
@@ -254,8 +264,11 @@ export default function ListAdmin() {
       setComparativaForm(null);
       setPresupuestoViewUrls({});
       setPresupuestoUploadErrors({});
-      const { data } = await supabase.from("pic").select("*");
-      if (data) setPedidos(data);
+      try {
+        setPedidos(await cargarListaPic<Pedido>(supabase));
+      } catch (error) {
+        console.error("Error cargando pedidos:", error);
+      }
     }
   };
 
@@ -486,11 +499,17 @@ export default function ListAdmin() {
     setOcFacturaImageUrl(null);
     setOcFacturaUploadError(null);
 
-    const oc = await resolveOcParaPedido({ id: pedido.id, numero_oc: pedido.oc });
+    const [completo, oc] = await Promise.all([
+      conComparativaProv(supabase, "pic", pedido),
+      resolveOcParaPedido({ id: pedido.id, numero_oc: pedido.oc }),
+    ]);
+    if (completo !== pedido) {
+      setPedidos((prev) => prev.map((p) => (p.id === completo.id ? completo : p)));
+    }
     setComparativaOc(oc);
 
-    setVerInfo(pedido);
-    setFormData(buildFormDataFromPedido(pedido));
+    setVerInfo(completo);
+    setFormData(buildFormDataFromPedido(completo));
   };
 
   const handleSubirImagenFacturaOc = async (file: File) => {
@@ -696,10 +715,14 @@ export default function ListAdmin() {
     setComparativaPresupuestoUrls({});
   };
 
-  const abrirEdicionPedido = (pedido: Pedido) => {
+  const abrirEdicionPedido = async (pedido: Pedido) => {
+    const completo = await conComparativaProv(supabase, "pic", pedido);
+    if (completo !== pedido) {
+      setPedidos((prev) => prev.map((p) => (p.id === completo.id ? completo : p)));
+    }
     setComparativaForm(null);
-    setEditingPedido(pedido);
-    setFormData(buildFormDataFromPedido(pedido));
+    setEditingPedido(completo);
+    setFormData(buildFormDataFromPedido(completo));
   };
 
   const quitarArticuloEdicion = (index: number) => {
@@ -741,8 +764,11 @@ export default function ListAdmin() {
     } else {
       alert("Pedido eliminado");
       setSelectedMobilePedidoId((prev) => (prev === pedido.id ? null : prev));
-      const { data } = await supabase.from("pic").select("*");
-      if (data) setPedidos(data);
+      try {
+        setPedidos(await cargarListaPic<Pedido>(supabase));
+      } catch (error) {
+        console.error("Error cargando pedidos:", error);
+      }
     }
   };
 
@@ -1130,10 +1156,11 @@ export default function ListAdmin() {
   // Cargar datos tabla pic
   useEffect(() => {
     const fetchPedidos = async () => {
-      const { data, error } = await supabase.from("pic").select("*")
-  
-      if (error) console.error("Error cargando pedidos:", error);
-      else setPedidos(data);
+      try {
+        setPedidos(await cargarListaPic<Pedido>(supabase));
+      } catch (error) {
+        console.error("Error cargando pedidos:", error);
+      }
     };
 
     fetchPedidos();
@@ -1406,7 +1433,7 @@ export default function ListAdmin() {
              {/* Tabla con scroll horizontal y encabezado congelado */}
        <div className="bg-white rounded-lg border border-gray-200 shadow-md overflow-hidden">
          <PedidosGeneralesAdminMobileList
-           pedidos={filteredPedidos}
+           pedidos={filteredPedidos.slice(0, filasVisibles)}
            selectedId={selectedMobilePedidoId}
            onSelect={setSelectedMobilePedidoId}
            onClearSelection={() => setSelectedMobilePedidoId(null)}
@@ -1445,7 +1472,7 @@ export default function ListAdmin() {
         </thead>
           
         <tbody>
-          {filteredPedidos.map((pedido) => (
+          {filteredPedidos.slice(0, filasVisibles).map((pedido) => (
             <tr
               key={pedido.id}
               className="border-t-2 border-slate-200 even:bg-slate-50/50 hover:bg-blue-50/40"
@@ -1630,6 +1657,11 @@ export default function ListAdmin() {
         </tbody>
       </table>
         </div>
+        <VerMasLista
+          visibles={filasVisibles}
+          total={filteredPedidos.length}
+          onMas={() => setFilasVisibles((n) => n + PEDIDOS_VISIBLES_INICIAL)}
+        />
       </div>
       
 

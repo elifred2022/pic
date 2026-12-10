@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,7 +8,6 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useRouter } from "next/navigation";
-import * as XLSX from "xlsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -119,6 +118,37 @@ function formatFacturasExcel(orden: {
     }
   }
   return out.join(", ");
+}
+
+const COLUMNAS_LISTA_ORDENES =
+  "id, noc, fecha, cuit, proveedor, direccion, telefono, articulos, estado, total, divisa, importe_competencia, ahorro, observaciones, condicion_pago, condi_proceso, tipo_pago, clasificacion_compra, cod_cta, sector, fecha_prometida";
+
+const ORDENES_VISIBLES_INICIAL = 40;
+
+async function fetchEntregasParaExcel(
+  supabase: ReturnType<typeof createClient>,
+  ids: number[]
+) {
+  const porId = new Map<
+    number,
+    Pick<OrdenCompra, "entregas" | "fecha_entrega" | "fc" | "rt" | "fact_path">
+  >();
+  const tam = 150;
+
+  for (let i = 0; i < ids.length; i += tam) {
+    const lote = ids.slice(i, i + tam);
+    const { data, error } = await supabase
+      .from("ordenes_compra")
+      .select("id, entregas, fecha_entrega, fc, rt, fact_path")
+      .in("id", lote);
+
+    if (error) throw error;
+    for (const row of data ?? []) {
+      porId.set(row.id, row);
+    }
+  }
+
+  return porId;
 } 
 
 export default function ListaOrdenesCompra() {
@@ -149,7 +179,8 @@ export default function ListaOrdenesCompra() {
   const [tipoExcel, setTipoExcel] = useState<"resumen" | "detalle" | "movimiento">("detalle");
   
   const router = useRouter();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
+  const [ordenesVisibles, setOrdenesVisibles] = useState(ORDENES_VISIBLES_INICIAL);
 
   // Para que no desactive checkbox al reset página - Al montar, leé localStorage
   useEffect(() => {
@@ -217,13 +248,26 @@ export default function ListaOrdenesCompra() {
   const fetchOrdenes = useCallback(async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from("ordenes_compra")
-        .select("*")
-        .order("fecha", { ascending: false });
+      setError(null);
+      const pageSize = 1000;
+      let from = 0;
+      const all: OrdenCompra[] = [];
 
-      if (error) throw error;
-      setOrdenes(data || []);
+      while (true) {
+        const { data, error } = await supabase
+          .from("ordenes_compra")
+          .select(COLUMNAS_LISTA_ORDENES)
+          .order("fecha", { ascending: false })
+          .range(from, from + pageSize - 1);
+
+        if (error) throw error;
+        const batch = (data as OrdenCompra[]) || [];
+        all.push(...batch);
+        if (batch.length < pageSize) break;
+        from += pageSize;
+      }
+
+      setOrdenes(all);
     } catch (err) {
       console.error("Error fetching ordenes:", err);
       setError("Error al cargar las órdenes de compra");
@@ -235,32 +279,15 @@ export default function ListaOrdenesCompra() {
   // Función para filtrar órdenes por número, palabra, fecha y checkboxes
   const filtrarOrdenes = useCallback(() => {
     let ordenesFiltradas = [...ordenes];
-    
-    // Debug: mostrar estados y filtros
-    console.log('Estados de las órdenes:', ordenes.map(o => o.estado));
-    console.log('Filtros activos:', {
-      ocultarCumplidos,
-      ocultarPendientes,
-      ocultarEntregoParcial,
-      ocultarAnulados,
-      soloPagoAnticipado,
-      soloNecesitaAutorizacionFinanzas,
-    });
-    
-    // Aplicar filtros de checkbox primero
+
     ordenesFiltradas = ordenesFiltradas.filter(orden => {
-      console.log(`Evaluando orden ${orden.noc} con estado: "${orden.estado}"`);
-      
       if (ocultarCumplidos && orden.estado === 'cumplida') {
-        console.log('Ocultando cumplida');
         return false;
       }
       if (ocultarPendientes && orden.estado === 'pendiente') {
-        console.log('Ocultando pendiente');
         return false;
       }
       if (ocultarEntregoParcial && orden.estado === 'entrego_parcial') {
-        console.log('Ocultando entregó parcial');
         return false;
       }
       if (ocultarAnulados && orden.estado === 'anulado') {
@@ -311,12 +338,6 @@ export default function ListaOrdenesCompra() {
     }
 
     const terminoBusqueda = filtroBusqueda.toLowerCase().trim();
-    
-    // Debug: mostrar estados disponibles
-    if (terminoBusqueda === 'debug') {
-      console.log('Estados disponibles:', ordenesFiltradas.map(o => o.estado));
-      return;
-    }
     
     // Aplicar filtro de búsqueda sobre las órdenes ya filtradas por checkbox
     ordenesFiltradas = ordenesFiltradas.filter(orden => {
@@ -429,6 +450,20 @@ export default function ListaOrdenesCompra() {
     filtrarOrdenes();
   }, [filtrarOrdenes]);
 
+  useEffect(() => {
+    setOrdenesVisibles(ORDENES_VISIBLES_INICIAL);
+  }, [
+    filtroBusqueda,
+    fechaDesde,
+    fechaHasta,
+    ocultarCumplidos,
+    ocultarPendientes,
+    ocultarEntregoParcial,
+    ocultarAnulados,
+    soloPagoAnticipado,
+    soloNecesitaAutorizacionFinanzas,
+  ]);
+
   const handleCrearOrden = () => {
     router.push("/auth/ordenes-compra/crear-orden");
   };
@@ -510,9 +545,10 @@ export default function ListaOrdenesCompra() {
     return { tipo, pedidoId, pic: `${tipo}-${pedidoId}` };
   };
 
-  const descargarExcel = useCallback(() => {
+  const descargarExcel = useCallback(async () => {
     try {
       setExportando(true);
+      const XLSX = await import("xlsx");
       const ordenadasPorNoc = [...ordenesFiltradas].sort((a, b) => {
         const nocA = Number(a.noc) || 0;
         const nocB = Number(b.noc) || 0;
@@ -572,6 +608,7 @@ export default function ListaOrdenesCompra() {
   const descargarExcelDetalle = useCallback(async () => {
     try {
       setExportandoDetalle(true);
+      const XLSX = await import("xlsx");
 
       const ordenadasPorNoc = [...ordenesFiltradas].sort((a, b) => {
         const nocA = Number(a.noc) || 0;
@@ -620,7 +657,16 @@ export default function ListaOrdenesCompra() {
       const fmtFecha = (iso?: string | null) =>
         iso ? new Date(iso).toLocaleDateString("es-AR") : "";
 
-      const rows = ordenadasPorNoc.flatMap((o) => {
+      const entregasPorId = await fetchEntregasParaExcel(
+        supabase,
+        ordenadasPorNoc.map((o) => o.id)
+      );
+      const ordenesConEntrega = ordenadasPorNoc.map((o) => ({
+        ...o,
+        ...entregasPorId.get(o.id),
+      }));
+
+      const rows = ordenesConEntrega.flatMap((o) => {
         const articulos = o.articulos ?? [];
         const fechasEventos = getFechasEntregaEventos(o.entregas)
           .map(formatFechaExcel)
@@ -797,6 +843,7 @@ export default function ListaOrdenesCompra() {
   const descargarExcelMovimiento = useCallback(async () => {
     try {
       setExportandoMovimiento(true);
+      const XLSX = await import("xlsx");
 
       const ordenadasPorNoc = [...ordenesFiltradas].sort((a, b) => {
         const nocA = Number(a.noc) || 0;
@@ -865,7 +912,16 @@ export default function ListaOrdenesCompra() {
         );
       }
 
-      const rows = ordenadasPorNoc.flatMap((o) => {
+      const entregasPorId = await fetchEntregasParaExcel(
+        supabase,
+        ordenadasPorNoc.map((o) => o.id)
+      );
+      const ordenesConEntrega = ordenadasPorNoc.map((o) => ({
+        ...o,
+        ...entregasPorId.get(o.id),
+      }));
+
+      const rows = ordenesConEntrega.flatMap((o) => {
         const articulos = o.articulos ?? [];
         const fechaCreacion = o.created_at
           ? new Date(o.created_at).toLocaleDateString("es-AR")
@@ -1241,8 +1297,9 @@ export default function ListaOrdenesCompra() {
           </CardContent>
         </Card>
       ) : (
+        <div>
         <div className="grid gap-4">
-          {ordenesFiltradas.map((orden) => (
+          {ordenesFiltradas.slice(0, ordenesVisibles).map((orden) => (
             <Card key={orden.id} className="hover:shadow-md transition-shadow">
               <CardHeader className="pb-3">
                 <div className="flex justify-between items-start">
@@ -1360,6 +1417,20 @@ export default function ListaOrdenesCompra() {
               </CardContent>
             </Card>
           ))}
+        </div>
+        {ordenesVisibles < ordenesFiltradas.length && (
+          <div className="mt-4 flex justify-center">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                setOrdenesVisibles((actual) => actual + ORDENES_VISIBLES_INICIAL)
+              }
+            >
+              Ver más ({ordenesFiltradas.length - ordenesVisibles} restantes)
+            </Button>
+          </div>
+        )}
         </div>
       )}
     </div>

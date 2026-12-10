@@ -2,6 +2,8 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { cargarListaPic, PEDIDOS_VISIBLES_INICIAL } from "@/lib/lista-pedidos";
+import { VerMasLista } from "@/components/lists/ver-mas-lista";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import PicRealtimeListener from "../../realtime/picrealtimelistener";
@@ -60,6 +62,10 @@ type Pedido = {
 
 export default function ListPanolProductosGenerales() {
   const [search, setSearch] = useState("");
+  const [filasVisibles, setFilasVisibles] = useState(PEDIDOS_VISIBLES_INICIAL);
+  useEffect(() => {
+    setFilasVisibles(PEDIDOS_VISIBLES_INICIAL);
+  }, [search]);
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [editingPedido, setEditingPedido] = useState<Pedido | null>(null);
   const [ocultarCumplidos, setOcultarCumplidos] = useState(false);
@@ -176,14 +182,12 @@ export default function ListPanolProductosGenerales() {
       .eq("uuid", user.id)
       .maybeSingle();
 
-    let query = supabase.from("pic").select("*");
-    if (!isPanolEmail(user.email, perfil?.rol)) {
-      query = query.eq("uuid", user.id);
+    const uuid = isPanolEmail(user.email, perfil?.rol) ? undefined : user.id;
+    try {
+      setPedidos(await cargarListaPic<Pedido>(supabase, uuid));
+    } catch (error) {
+      console.error("Error cargando pedidos:", error);
     }
-    const { data, error } = await query;
-
-    if (error) console.error("Error cargando pedidos:", error);
-    else setPedidos(data);
   };
 
   fetchPedidos();
@@ -436,7 +440,7 @@ function renderValue(value: unknown): string {
           </tr>
         </thead>
        <tbody>
-  {filteredPedidos.map((pedido) => (
+  {filteredPedidos.slice(0, filasVisibles).map((pedido) => (
                 <tr key={pedido.id} className="even:bg-slate-50/50 hover:bg-blue-50/40 transition-colors">
                   <td className={tdClass}>
                     <div className="flex flex-col gap-1">
@@ -556,6 +560,11 @@ function renderValue(value: unknown): string {
 </tbody>
       </table>
         </div>
+        <VerMasLista
+          visibles={filasVisibles}
+          total={filteredPedidos.length}
+          onMas={() => setFilasVisibles((n) => n + PEDIDOS_VISIBLES_INICIAL)}
+        />
       </div>
         </div>
       </div>
@@ -767,12 +776,14 @@ function renderValue(value: unknown): string {
                             .select("rol")
                             .eq("uuid", user.id)
                             .maybeSingle();
-                          let q = supabase.from("pic").select("*");
-                          if (!isPanolEmail(user.email, perfil?.rol)) {
-                            q = q.eq("uuid", user.id);
+                          const uuid = isPanolEmail(user.email, perfil?.rol)
+                            ? undefined
+                            : user.id;
+                          try {
+                            setPedidos(await cargarListaPic<Pedido>(supabase, uuid));
+                          } catch (reloadError) {
+                            console.error("Error cargando pedidos:", reloadError);
                           }
-                          const { data } = await q;
-                          if (data) setPedidos(data);
                         }
 
                       // Redirigir a la página de pedidos generales

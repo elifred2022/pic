@@ -4,6 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import {
+  cargarListaProductivos,
+  conComparativaProv,
+  PEDIDOS_VISIBLES_INICIAL,
+} from "@/lib/lista-pedidos";
+import { VerMasLista } from "@/components/lists/ver-mas-lista";
 import { useOcVolver } from "@/hooks/use-oc-volver";
 import {
   useComparativaPresupuestoUrls,
@@ -127,6 +133,10 @@ export default function ListaPedidosProductivosAprob() {
    const { resolveOcParaPedido } = useOcVolver();
    const comparativaAbiertaRef = useRef<string | null>(null);
    const [search, setSearch] = useState("");
+   const [filasVisibles, setFilasVisibles] = useState(PEDIDOS_VISIBLES_INICIAL);
+   useEffect(() => {
+     setFilasVisibles(PEDIDOS_VISIBLES_INICIAL);
+   }, [search]);
     const [pedidos, setPedidos] = useState<Pedido[]>([]);
     const [editingPedido, setEditingPedido] = useState<Pedido | null>(null); //modal edicion
     const [ocultarCumplidos, setOcultarCumplidos] = useState(false);
@@ -207,8 +217,12 @@ export default function ListaPedidosProductivosAprob() {
     }, [supabase]);
 
     const abrirComparativaPedido = async (p: Pedido) => {
-      setComparativaPedido(p);
-      setFormData(p);
+      const completo = await conComparativaProv(supabase, "pedidos_productivos", p);
+      if (completo !== p) {
+        setPedidos((prev) => prev.map((item) => (item.id === completo.id ? completo : item)));
+      }
+      setComparativaPedido(completo);
+      setFormData(completo);
       const oc = await resolveOcParaPedido({ id: p.id, numero_oc: p.numero_oc });
       setComparativaOcId(oc?.id ?? null);
     };
@@ -294,15 +308,12 @@ export default function ListaPedidosProductivosAprob() {
         return;
       }
   
-      const { data, error } = await supabase
-        .from("pedidos_productivos")
-        .select("*")
-        //.eq("uuid", user.id); // 👈 Filtra por usuario logueado
-  
-      if (error) console.error("Error cargando pedidos:", error);
-      else if (data) {
+      try {
+        const data = await cargarListaProductivos<Pedido>(supabase);
         const pedidosEnriquecidos = await enriquecerPedidosConArticulos(data);
         setPedidos(pedidosEnriquecidos);
+      } catch (error) {
+        console.error("Error cargando pedidos:", error);
       }
     };
   
@@ -629,7 +640,7 @@ const handleUpdatePedido = async () => {
               </tr>
             </thead>
                          <tbody>
-               {filteredPedidos.map((p) => (
+               {filteredPedidos.slice(0, filasVisibles).map((p) => (
                  <tr key={p.id} className="even:bg-slate-50/50 hover:bg-blue-50/40 transition-colors">
                     <td className={tdClass}>
                      <div className="flex flex-col gap-1">
@@ -734,6 +745,11 @@ const handleUpdatePedido = async () => {
              </tbody>
           </table>
         </div>
+        <VerMasLista
+          visibles={filasVisibles}
+          total={filteredPedidos.length}
+          onMas={() => setFilasVisibles((n) => n + PEDIDOS_VISIBLES_INICIAL)}
+        />
       </div>
         </div>
       </div>

@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Download, Package } from "lucide-react";
-import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/client";
+import { VerMasLista } from "@/components/lists/ver-mas-lista";
+import { PEDIDOS_VISIBLES_INICIAL } from "@/lib/lista-pedidos";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -93,15 +94,22 @@ export function ConsultaArticulosComprados() {
   const [tcUsd, setTcUsd] = useState("");
   const [tcEur, setTcEur] = useState("");
   const [exportando, setExportando] = useState(false);
+  const [cargandoMas, setCargandoMas] = useState(false);
+  const [filasVisibles, setFilasVisibles] = useState(PEDIDOS_VISIBLES_INICIAL);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (vigente: () => boolean) => {
+    const all: OrdenCompraConsulta[] = [];
+    let sectorMap: Record<string, string> = {};
+    const vistosProd = new Set<string>();
+    const vistosGen = new Set<string>();
+
     try {
       setLoading(true);
+      setCargandoMas(true);
       setError(null);
 
       const pageSize = 1000;
       let from = 0;
-      const all: OrdenCompraConsulta[] = [];
 
       while (true) {
         const { data, error: fetchError } = await supabase
@@ -112,36 +120,70 @@ export function ConsultaArticulosComprados() {
           .order("fecha", { ascending: false })
           .range(from, from + pageSize - 1);
 
+        if (!vigente()) return;
         if (fetchError) throw fetchError;
 
         const batch = (data as OrdenCompraConsulta[]) || [];
         all.push(...batch);
 
+        const { productivoIds, generalIds } = recopilarIdsPedidosDesdeOrdenes(batch);
+        const nuevosProd = productivoIds.filter((id) => !vistosProd.has(id));
+        const nuevosGen = generalIds.filter((id) => !vistosGen.has(id));
+        nuevosProd.forEach((id) => vistosProd.add(id));
+        nuevosGen.forEach((id) => vistosGen.add(id));
+
+        const [productivos, generales] = await Promise.all([
+          fetchPedidosPorIds(supabase, "pedidos_productivos", nuevosProd),
+          fetchPedidosPorIds(supabase, "pic", nuevosGen),
+        ]);
+        if (!vigente()) return;
+
+        sectorMap = {
+          ...sectorMap,
+          ...mapearSectoresPedidos(productivos, generales),
+        };
+        setOrdenes([...all]);
+        setSectorPorPedido(sectorMap);
+        setLoading(false);
+
         if (batch.length < pageSize) break;
         from += pageSize;
       }
-
-      const { productivoIds, generalIds } = recopilarIdsPedidosDesdeOrdenes(all);
-      const [productivos, generales] = await Promise.all([
-        fetchPedidosPorIds(supabase, "pedidos_productivos", productivoIds),
-        fetchPedidosPorIds(supabase, "pic", generalIds),
-      ]);
-
-      setSectorPorPedido(mapearSectoresPedidos(productivos, generales));
-      setOrdenes(all);
     } catch (err) {
+      if (!vigente()) return;
       console.error("Error cargando artículos comprados:", err);
-      setError("No se pudieron cargar los artículos comprados.");
-      setOrdenes([]);
-      setSectorPorPedido({});
+      if (all.length === 0) {
+        setError("No se pudieron cargar los artículos comprados.");
+        setOrdenes([]);
+        setSectorPorPedido({});
+      }
     } finally {
-      setLoading(false);
+      if (vigente()) {
+        setLoading(false);
+        setCargandoMas(false);
+      }
     }
   }, [supabase]);
 
   useEffect(() => {
-    fetchData();
+    let cancelled = false;
+    void fetchData(() => !cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [fetchData]);
+
+  useEffect(() => {
+    setFilasVisibles(PEDIDOS_VISIBLES_INICIAL);
+  }, [
+    busqueda,
+    fechaDesde,
+    fechaHasta,
+    filtroDivisa,
+    filtroSector,
+    filtroProveedor,
+    filtroCodCta,
+  ]);
 
   const tipoCambioUsd = useMemo(() => parseTipoCambio(tcUsd), [tcUsd]);
   const tipoCambioEur = useMemo(() => parseTipoCambio(tcEur), [tcEur]);
@@ -270,11 +312,12 @@ export function ConsultaArticulosComprados() {
 
   const mostrarTabla = !totalizarEnArs || tiposCambioValidos;
 
-  const descargarExcel = useCallback(() => {
+  const descargarExcel = useCallback(async () => {
     if (filtrados.length === 0) return;
 
     try {
       setExportando(true);
+      const XLSX = await import("xlsx");
 
       const headers = [
         "articulo",
@@ -580,6 +623,7 @@ export function ConsultaArticulosComprados() {
               disabled={
                 exportando ||
                 loading ||
+                cargandoMas ||
                 !mostrarTabla ||
                 filtrados.length === 0
               }
@@ -606,6 +650,10 @@ export function ConsultaArticulosComprados() {
           </p>
         ) : (
           mostrarTabla && (
+            <div>
+            {cargandoMas && (
+              <p className="px-1 pb-2 text-xs text-slate-500">Cargando el resto…</p>
+            )}
             <div className="overflow-x-auto rounded-lg border border-gray-200">
               <table className="w-full table-auto text-[11px] leading-snug sm:text-xs">
                 <thead className="bg-slate-100 text-left text-slate-700">
@@ -643,7 +691,7 @@ export function ConsultaArticulosComprados() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtrados.map((row: ArticuloCompradoResumen) => (
+                  {filtrados.slice(0, filasVisibles).map((row: ArticuloCompradoResumen) => (
                     <tr
                       key={row.key}
                       className="border-t border-gray-100 hover:bg-slate-50/80"
@@ -779,6 +827,12 @@ export function ConsultaArticulosComprados() {
                   </tr>
                 </tfoot>
               </table>
+            </div>
+            <VerMasLista
+              visibles={filasVisibles}
+              total={filtrados.length}
+              onMas={() => setFilasVisibles((n) => n + PEDIDOS_VISIBLES_INICIAL)}
+            />
             </div>
           )
         )}
