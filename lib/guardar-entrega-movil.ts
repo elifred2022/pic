@@ -344,7 +344,7 @@ export type GuardarEntregaMovilInput = {
   factura: string;
   remito: string;
   fecha: string;
-  archivo: File;
+  archivos: File[];
   cantidades: { articulo_id: string; cantidad: number }[];
 };
 
@@ -374,11 +374,18 @@ export async function guardarEntregaMovil(
     return { ok: false, error: "Cargá el número de factura o el de remito." };
   }
   if (!fecha) return { ok: false, error: "Elegí la fecha de entrega." };
-  if (!input.archivo) return { ok: false, error: "Tomá una foto del documento." };
+  if (input.archivos.length === 0) {
+    return { ok: false, error: "Tomá al menos una foto del documento." };
+  }
+  if (input.archivos.length > 3) {
+    return { ok: false, error: "Podés adjuntar hasta 3 fotos." };
+  }
 
-  const ext = extensionArchivo(input.archivo);
-  if (!/^(jpg|png)$/.test(ext)) {
-    return { ok: false, error: "La foto tiene que ser JPG o PNG." };
+  for (const archivo of input.archivos) {
+    const ext = extensionArchivo(archivo);
+    if (!/^(jpg|png)$/.test(ext)) {
+      return { ok: false, error: "Cada foto tiene que ser JPG o PNG." };
+    }
   }
 
   const items = input.cantidades.filter((item) => item.cantidad > 0 && item.articulo_id);
@@ -417,22 +424,33 @@ export async function guardarEntregaMovil(
     }
   }
 
-  let storagePath = "";
+  const paths: string[] = [];
   try {
-    storagePath = getFacturaStoragePathUnique(orden.id, ext);
-    const contentType = ext === "png" ? "image/png" : "image/jpeg";
-    await uploadFacturaRaw(supabase, storagePath, input.archivo, contentType);
+    for (const [index, archivo] of input.archivos.entries()) {
+      const ext = extensionArchivo(archivo);
+      const storagePath = getFacturaStoragePathUnique(orden.id, ext).replace(
+        /(\.[^.]+)$/,
+        `-${index + 1}$1`
+      );
+      const contentType = ext === "png" ? "image/png" : "image/jpeg";
+      await uploadFacturaRaw(supabase, storagePath, archivo, contentType);
+      paths.push(storagePath);
+    }
   } catch (err) {
     return { ok: false, error: `No se pudo subir la foto: ${getSupabaseErrorMessage(err)}` };
   }
 
+  const storagePath = paths[0] ?? "";
   const facturasExistentes = parseFacturasFromOrden({
     fc: ordenDb.fc,
     fact_path: ordenDb.fact_path,
   }).filter((factura) => factura.fc !== null && factura.path);
   const facturasMerged =
-    fcNumero !== null && storagePath
-      ? [...facturasExistentes, { fc: fcNumero, path: storagePath }]
+    fcNumero !== null
+      ? [
+          ...facturasExistentes,
+          ...paths.map((path) => ({ fc: fcNumero, path })),
+        ]
       : facturasExistentes;
   const facturasPayload = buildFacturasUpdatePayload(
     { fc: ordenDb.fc, fact_path: ordenDb.fact_path },
@@ -446,6 +464,7 @@ export async function guardarEntregaMovil(
       rt: rtNumero,
       fecha_entrega: fecha,
       fact_path: storagePath,
+      adjuntos: paths,
       items: items.map((item) => ({
         articulo_id: item.articulo_id,
         cantidad_entregada: item.cantidad,

@@ -1,6 +1,9 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { canAccessModuloCompras } from "@/lib/panol-access";
+import {
+  canAccessModuloCompras,
+  canCargarEntregaOrdenes,
+} from "@/lib/panol-access";
 import { fetchUserRolByUuid } from "@/lib/user-rol";
 import { CargarEntregaMovil } from "@/components/entregas/cargar-entrega-movil";
 import { ComprasAreaFrame } from "@/components/panels/compras-area-frame";
@@ -15,7 +18,11 @@ export default async function CargarEntregaPage() {
 
   const rol = await fetchUserRolByUuid(supabase, authData.user.id);
 
-  if (!canAccessModuloCompras(authData.user.email, rol)) {
+  const puedeCargar =
+    canAccessModuloCompras(authData.user.email, rol) ||
+    canCargarEntregaOrdenes(authData.user.email, rol);
+
+  if (!puedeCargar) {
     redirect("/protected");
   }
 

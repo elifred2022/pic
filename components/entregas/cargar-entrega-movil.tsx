@@ -53,8 +53,8 @@ export function CargarEntregaMovil() {
   const [factura, setFactura] = useState("");
   const [remito, setRemito] = useState("");
   const [fecha, setFecha] = useState(fechaHoy);
-  const [archivo, setArchivo] = useState<File | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [archivos, setArchivos] = useState<File[]>([]);
+  const [previews, setPreviews] = useState<string[]>([]);
   const [cantidades, setCantidades] = useState<Record<string, string>>({});
   const [guardando, setGuardando] = useState(false);
   const [mensaje, setMensaje] = useState<string | null>(null);
@@ -121,29 +121,27 @@ export function CargarEntregaMovil() {
   }, [numero, supabase]);
 
   useEffect(() => {
-    if (!archivo) {
-      setPreview(null);
-      return;
-    }
-    const url = URL.createObjectURL(archivo);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [archivo]);
+    const urls = archivos.map((archivo) => URL.createObjectURL(archivo));
+    setPreviews(urls);
+    return () => {
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [archivos]);
 
   function elegirOrden(siguiente: OrdenEntregaMovil) {
     setOrden(siguiente);
     setFactura("");
     setRemito("");
     setFecha(fechaHoy());
-    setArchivo(null);
+    setArchivos([]);
     setCantidades({});
     setMensaje(null);
     setError(null);
   }
 
   async function guardar() {
-    if (!orden || !archivo) {
-      setError("Tomá una foto del documento antes de guardar.");
+    if (!orden || archivos.length === 0) {
+      setError("Tomá al menos una foto del documento antes de guardar.");
       return;
     }
     setGuardando(true);
@@ -154,7 +152,7 @@ export function CargarEntregaMovil() {
       factura,
       remito,
       fecha,
-      archivo,
+      archivos,
       cantidades: orden.articulos
         .map((art, index) => ({
           articulo_id: art.articulo_id,
@@ -179,7 +177,7 @@ export function CargarEntregaMovil() {
     if (actualizada) setOrden(actualizada);
     setFactura("");
     setRemito("");
-    setArchivo(null);
+    setArchivos([]);
     setCantidades({});
     setMensaje(resultado.aviso ?? "Entrega guardada.");
   }
@@ -301,25 +299,51 @@ export function CargarEntregaMovil() {
               accept="image/*"
               capture="environment"
               className="sr-only"
+              disabled={archivos.length >= 3}
               onChange={(event) => {
-                const file = event.target.files?.[0] ?? null;
-                setArchivo(file);
+                const file = event.target.files?.[0];
                 event.target.value = "";
+                if (!file) return;
+                setArchivos((prev) => (prev.length >= 3 ? prev : [...prev, file]));
               }}
             />
-            <Label
-              htmlFor="entrega-foto"
-              className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-md bg-[#1F5F7A] px-4 py-3 text-base font-bold text-white"
-            >
-              <Camera className="h-5 w-5" aria-hidden />
-              {archivo ? "Tomar otra foto" : "Tomar foto"}
-            </Label>
-            {preview && (
-              <img
-                src={preview}
-                alt="Foto adjunta de la entrega"
-                className="max-h-56 w-full rounded-md object-contain bg-[#E7F2F4]"
-              />
+            {archivos.length < 3 ? (
+              <Label
+                htmlFor="entrega-foto"
+                className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-md bg-[#1F5F7A] px-4 py-3 text-base font-bold text-white"
+              >
+                <Camera className="h-5 w-5" aria-hidden />
+                {archivos.length === 0 ? "Tomar foto" : "Tomar otra foto"}
+              </Label>
+            ) : (
+              <p className="text-sm font-bold text-[#16303A] dark:text-[#F3F7F8]">
+                Ya tomaste las 3 fotos.
+              </p>
+            )}
+            <p className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
+              {archivos.length} de 3 fotos.
+            </p>
+            {previews.length > 0 && (
+              <ul className="grid grid-cols-3 gap-2">
+                {previews.map((src, index) => (
+                  <li key={src} className="space-y-1">
+                    <img
+                      src={src}
+                      alt={`Foto ${index + 1} de la entrega`}
+                      className="h-28 w-full rounded-md object-cover bg-[#E7F2F4]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setArchivos((prev) => prev.filter((_, i) => i !== index))
+                      }
+                      className="w-full text-sm font-bold text-[#1F5F7A] underline-offset-2 hover:underline"
+                    >
+                      Quitar
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
 

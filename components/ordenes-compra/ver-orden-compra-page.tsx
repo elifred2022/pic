@@ -507,6 +507,8 @@ type EntregaRegistro = {
   rt: number | null;
   fecha_entrega: string | null;
   fact_path: string;
+  /** Fotos de la misma entrega. La primera coincide con fact_path. */
+  adjuntos?: string[];
   items: EntregaItemCantidad[];
   /** Si true, no cuenta para entregadas/pendientes (cantidad revertida a la orden). */
   anulado?: boolean;
@@ -606,6 +608,12 @@ function parseEntregaRegistro(value: unknown): EntregaRegistro | null {
         ? Number(rtRaw)
         : null;
 
+  const adjuntos = Array.isArray(record.adjuntos)
+    ? record.adjuntos
+        .map((path) => (typeof path === "string" ? path.trim() : ""))
+        .filter(Boolean)
+    : [];
+
   return {
     fc,
     rt,
@@ -614,6 +622,7 @@ function parseEntregaRegistro(value: unknown): EntregaRegistro | null {
         ? record.fecha_entrega.trim()
         : null,
     fact_path: typeof record.fact_path === "string" ? record.fact_path : "",
+    ...(adjuntos.length > 0 ? { adjuntos } : {}),
     items,
     anulado: record.anulado === true,
     fecha_anulacion:
@@ -6496,7 +6505,12 @@ export default function VerOrdenCompraPage() {
               return (
                 <div className="space-y-4">
                   {registros.map((reg, idx) => {
-                    const viewUrl = resolveFacturaHref(reg.fact_path);
+                    const documentos =
+                      reg.adjuntos && reg.adjuntos.length > 0
+                        ? reg.adjuntos
+                        : reg.fact_path
+                          ? [reg.fact_path]
+                          : [];
                     const totalCant = reg.items.reduce(
                       (sum, item) => sum + item.cantidad_entregada,
                       0
@@ -6545,19 +6559,29 @@ export default function VerOrdenCompraPage() {
                             </span>
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
-                            {viewUrl ? (
-                              <a
-                                href={viewUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-sm font-medium text-teal-700 hover:text-teal-900 underline"
-                              >
-                                Ver documento
-                              </a>
-                            ) : reg.fact_path ? (
-                              <span className="text-xs text-gray-500">
-                                Documento sin URL
-                              </span>
+                            {documentos.length > 0 ? (
+                              documentos.map((path, fotoIndex) => {
+                                const viewUrl = resolveFacturaHref(path);
+                                const etiqueta =
+                                  documentos.length === 1
+                                    ? "Ver documento"
+                                    : `Ver foto ${fotoIndex + 1}`;
+                                return viewUrl ? (
+                                  <a
+                                    key={path}
+                                    href={viewUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-sm font-medium text-teal-700 hover:text-teal-900 underline"
+                                  >
+                                    {etiqueta}
+                                  </a>
+                                ) : (
+                                  <span key={path} className="text-xs text-gray-500">
+                                    {etiqueta} sin URL
+                                  </span>
+                                );
+                              })
                             ) : (
                               <span className="text-xs text-gray-400">
                                 Sin documento adjunto

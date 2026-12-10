@@ -16,6 +16,7 @@ function areaCount(count: number) {
 
 export default function PanelModuloCompras({ items }: PanelModuloComprasProps) {
   const mobileCount = items.filter((item) => !item.hideOnMobile).length;
+  const desktopCount = items.filter((item) => !item.mobileOnly).length;
 
   return (
     <ComprasAreaFrame
@@ -24,7 +25,7 @@ export default function PanelModuloCompras({ items }: PanelModuloComprasProps) {
         <>
           Módulo de compras.{" "}
           <span className="md:hidden">{areaCount(mobileCount)}</span>
-          <span className="hidden md:inline">{areaCount(items.length)}</span>
+          <span className="hidden md:inline">{areaCount(desktopCount)}</span>
         </>
       }
       tab="Compras"

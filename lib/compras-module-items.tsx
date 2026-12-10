@@ -1,6 +1,7 @@
 import {
   BarChart3,
   Building2,
+  Camera,
   ClipboardList,
   Cog,
   Package,
@@ -150,7 +151,17 @@ export const finanzasComprasModuleItems: ComprasModuleItem[] = [
   consultasItem,
 ];
 
+const cargarEntregaItem: ComprasModuleItem = {
+  href: "/auth/cargar-entrega",
+  title: "Cargar entrega",
+  description: "Buscá la OC o la OR y registrá lo recibido",
+  tone: "ordenes",
+  mobileOnly: true,
+  icon: glyph(Camera),
+};
+
 export const panolComprasModuleItems: ComprasModuleItem[] = [
+  cargarEntregaItem,
   area(
     "/auth/lista-articulospanol",
     "Sección Artículos",
