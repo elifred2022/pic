@@ -24,8 +24,16 @@ function area(
   description: string,
   tone: ComprasAreaTone,
   Icon: LucideIcon,
+  hideOnMobile = false,
 ): ComprasModuleItem {
-  return { href, title, description, tone, icon: glyph(Icon) };
+  return {
+    href,
+    title,
+    description,
+    tone,
+    icon: glyph(Icon),
+    hideOnMobile,
+  };
 }
 
 const indicadoresComprasItem = area(
@@ -34,6 +42,7 @@ const indicadoresComprasItem = area(
   "Métricas y análisis del área de compras",
   "indicadores",
   BarChart3,
+  true,
 );
 
 const consultasItem = area(
@@ -42,6 +51,7 @@ const consultasItem = area(
   "Consultas y reportes del sistema",
   "consultas",
   Search,
+  true,
 );
 
 export const adminComprasModuleItems: ComprasModuleItem[] = [
@@ -51,6 +61,7 @@ export const adminComprasModuleItems: ComprasModuleItem[] = [
     "Gestiona proveedores y contactos",
     "proveedores",
     Building2,
+    true,
   ),
   area(
     "/auth/usuarios",
@@ -98,6 +109,7 @@ export const finanzasComprasModuleItems: ComprasModuleItem[] = [
     "Consulta proveedores y contactos",
     "proveedores",
     Building2,
+    true,
   ),
   area(
     "/auth/usuarios",
@@ -177,6 +189,7 @@ export const aprobComprasModuleItems: ComprasModuleItem[] = [
     "Gestiona proveedores y contactos",
     "proveedores",
     Building2,
+    true,
   ),
   area(
     "/auth/usuarios",

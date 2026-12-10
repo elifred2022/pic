@@ -1,6 +1,6 @@
 "use client";
 
-import { Factory, ShoppingCart } from "lucide-react";
+import { Camera, Factory, ShoppingCart } from "lucide-react";
 import { ComprasFolderList } from "@/components/panels/compras-area-frame";
 import type { ComprasModuleItem } from "@/components/panels/compras-module-card";
 
@@ -14,6 +14,14 @@ export function DashboardModuleCards({
   produccionHref = "/auth/ordenes-produccion",
 }: DashboardModuleCardsProps) {
   const items: ComprasModuleItem[] = [
+    {
+      href: "/auth/cargar-entrega",
+      title: "Cargar entrega",
+      description: "Buscá la OC o la OR y registrá lo recibido",
+      tone: "ordenes",
+      mobileOnly: true,
+      icon: <Camera className="h-5 w-5" strokeWidth={1.75} aria-hidden />,
+    },
     {
       href: comprasHref,
       title: "Módulo de compras",

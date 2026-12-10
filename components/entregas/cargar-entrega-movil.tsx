@@ -1,0 +1,378 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { Camera } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  guardarEntregaMovil,
+  normalizarOrdenEntrega,
+  pendienteArticulo,
+  type OrdenEntregaMovil,
+} from "@/lib/guardar-entrega-movil";
+
+function etiquetaEstado(estado: string): string {
+  const valor = estado.trim().toLowerCase();
+  if (valor === "cumplida" || valor === "cumplido") return "Cumplida";
+  if (valor === "entrego_parcial" || valor === "entrego parcial") return "Entrega parcial";
+  if (valor === "pendiente") return "Pendiente";
+  if (valor === "anulado" || valor === "anulada") return "Anulada";
+  return estado || "Sin estado";
+}
+
+function fechaHoy(): string {
+  const now = new Date();
+  const mes = String(now.getMonth() + 1).padStart(2, "0");
+  const dia = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${mes}-${dia}`;
+}
+
+function rangosPorPrefijo(digitos: string): string {
+  const base = Number(digitos);
+  if (!Number.isFinite(base)) return "";
+  const partes: string[] = [];
+  let desde = base;
+  let ancho = 1;
+  for (let largo = digitos.length; largo <= 8; largo += 1) {
+    partes.push(`and(noc.gte.${desde},noc.lt.${desde + ancho})`);
+    desde *= 10;
+    ancho *= 10;
+  }
+  return partes.join(",");
+}
+
+export function CargarEntregaMovil() {
+  const supabase = useMemo(() => createClient(), []);
+  const [numero, setNumero] = useState("");
+  const [buscando, setBuscando] = useState(false);
+  const [busquedaError, setBusquedaError] = useState<string | null>(null);
+  const [resultados, setResultados] = useState<OrdenEntregaMovil[]>([]);
+  const [orden, setOrden] = useState<OrdenEntregaMovil | null>(null);
+  const [factura, setFactura] = useState("");
+  const [remito, setRemito] = useState("");
+  const [fecha, setFecha] = useState(fechaHoy);
+  const [archivo, setArchivo] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [cantidades, setCantidades] = useState<Record<string, string>>({});
+  const [guardando, setGuardando] = useState(false);
+  const [mensaje, setMensaje] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const digitos = numero.replace(/\D/g, "");
+    if (!digitos) {
+      setResultados([]);
+      setBusquedaError(null);
+      setBuscando(false);
+      return;
+    }
+
+    let vigente = true;
+    const timer = window.setTimeout(async () => {
+      setBuscando(true);
+      setBusquedaError(null);
+      const campos =
+        "id, noc, proveedor, estado, articulos, entregas, devoluciones";
+      try {
+        const porTexto = await supabase
+          .from("ordenes_compra")
+          .select(campos)
+          .ilike("noc", `%${digitos}%`)
+          .neq("estado", "anulado")
+          .order("noc", { ascending: false })
+          .limit(12);
+
+        let filas = porTexto.data;
+        if (porTexto.error) {
+          const porNumero = await supabase
+            .from("ordenes_compra")
+            .select(campos)
+            .or(rangosPorPrefijo(digitos))
+            .neq("estado", "anulado")
+            .limit(12);
+          if (porNumero.error) throw porNumero.error;
+          filas = (porNumero.data ?? []).filter((row) =>
+            String(row.noc ?? "").includes(digitos)
+          );
+        }
+
+        if (!vigente) return;
+        setResultados(
+          (filas ?? [])
+            .map((row) => normalizarOrdenEntrega(row as Record<string, unknown>))
+            .filter((row): row is OrdenEntregaMovil => row !== null)
+        );
+      } catch (err) {
+        console.error("Error buscando OC/OR:", err);
+        if (!vigente) return;
+        setResultados([]);
+        setBusquedaError("No se pudo buscar la orden.");
+      } finally {
+        if (vigente) setBuscando(false);
+      }
+    }, 280);
+
+    return () => {
+      vigente = false;
+      window.clearTimeout(timer);
+    };
+  }, [numero, supabase]);
+
+  useEffect(() => {
+    if (!archivo) {
+      setPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(archivo);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [archivo]);
+
+  function elegirOrden(siguiente: OrdenEntregaMovil) {
+    setOrden(siguiente);
+    setFactura("");
+    setRemito("");
+    setFecha(fechaHoy());
+    setArchivo(null);
+    setCantidades({});
+    setMensaje(null);
+    setError(null);
+  }
+
+  async function guardar() {
+    if (!orden || !archivo) {
+      setError("Tomá una foto del documento antes de guardar.");
+      return;
+    }
+    setGuardando(true);
+    setError(null);
+    setMensaje(null);
+    const resultado = await guardarEntregaMovil(supabase, {
+      ordenId: orden.id,
+      factura,
+      remito,
+      fecha,
+      archivo,
+      cantidades: orden.articulos
+        .map((art, index) => ({
+          articulo_id: art.articulo_id,
+          cantidad: Number(String(cantidades[String(index)] ?? "").replace(",", ".")) || 0,
+        }))
+        .filter((item) => item.cantidad > 0),
+    });
+    setGuardando(false);
+    if (!resultado.ok) {
+      setError(resultado.error);
+      return;
+    }
+
+    const { data } = await supabase
+      .from("ordenes_compra")
+      .select("id, noc, proveedor, estado, articulos, entregas, devoluciones")
+      .eq("id", orden.id)
+      .maybeSingle();
+    const actualizada = data
+      ? normalizarOrdenEntrega(data as Record<string, unknown>)
+      : null;
+    if (actualizada) setOrden(actualizada);
+    setFactura("");
+    setRemito("");
+    setArchivo(null);
+    setCantidades({});
+    setMensaje(resultado.aviso ?? "Entrega guardada.");
+  }
+
+  return (
+    <section className="space-y-4 p-4 sm:p-5">
+      <div className="space-y-2">
+        <Label htmlFor="numero-oc-or" className="text-sm text-[#16303A] dark:text-[#F3F7F8]">
+          N° OC o OR
+        </Label>
+        <Input
+          id="numero-oc-or"
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder="Escribí el número"
+          value={numero}
+          onChange={(event) => setNumero(event.target.value.replace(/[^\d]/g, ""))}
+          className="h-12 bg-white text-base"
+        />
+        <p className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
+          A medida que escribís, aparecen las órdenes que coinciden.
+        </p>
+      </div>
+
+      {buscando && (
+        <p className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">Buscando…</p>
+      )}
+      {busquedaError && <p className="text-sm text-red-700">{busquedaError}</p>}
+
+      {numero.trim() && !buscando && resultados.length === 0 && !busquedaError && (
+        <p className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
+          No hay una OC u OR con ese número.
+        </p>
+      )}
+
+      {resultados.length > 0 && (
+        <ul className="overflow-hidden rounded-lg border border-[#C5D5DA] dark:border-[#2C4652]">
+          {resultados.map((item) => {
+            const activa = orden?.id === item.id;
+            return (
+              <li key={item.id} className="border-t border-[#D3E0E3] first:border-t-0 dark:border-[#2C4652]">
+                <button
+                  type="button"
+                  onClick={() => elegirOrden(item)}
+                  className={`flex w-full flex-col items-start gap-0.5 px-4 py-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#1F6B5A] ${
+                    activa
+                      ? "bg-[#E3F3EE] dark:bg-[#1E3C48]"
+                      : "bg-white hover:bg-[#E7F2F4] dark:bg-[#173038] dark:hover:bg-[#1E3C48]"
+                  }`}
+                >
+                  <span className="text-base font-bold text-[#16303A] dark:text-[#F3F7F8]">
+                    OC/OR {item.noc}
+                  </span>
+                  <span className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
+                    {item.proveedor || "Sin proveedor"} · {etiquetaEstado(item.estado)}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {orden && (
+        <form
+          className="space-y-4 rounded-lg border border-[#C5D5DA] bg-white p-4 dark:border-[#2C4652] dark:bg-[#122830]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void guardar();
+          }}
+        >
+          <div>
+            <h2 className="text-lg font-bold text-[#16303A] dark:text-[#F3F7F8]">
+              OC/OR {orden.noc}
+            </h2>
+            <p className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
+              {orden.proveedor || "Sin proveedor"}
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="entrega-factura">Factura</Label>
+              <Input
+                id="entrega-factura"
+                inputMode="numeric"
+                value={factura}
+                onChange={(event) => setFactura(event.target.value.replace(/[^\d]/g, ""))}
+                className="h-12 bg-white text-base"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="entrega-remito">Remito</Label>
+              <Input
+                id="entrega-remito"
+                inputMode="numeric"
+                value={remito}
+                onChange={(event) => setRemito(event.target.value.replace(/[^\d]/g, ""))}
+                className="h-12 bg-white text-base"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="entrega-fecha">Fecha de entrega</Label>
+            <Input
+              id="entrega-fecha"
+              type="date"
+              value={fecha}
+              onChange={(event) => setFecha(event.target.value)}
+              className="h-12 bg-white text-base"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <input
+              id="entrega-foto"
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0] ?? null;
+                setArchivo(file);
+                event.target.value = "";
+              }}
+            />
+            <Label
+              htmlFor="entrega-foto"
+              className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-md bg-[#1F5F7A] px-4 py-3 text-base font-bold text-white"
+            >
+              <Camera className="h-5 w-5" aria-hidden />
+              {archivo ? "Tomar otra foto" : "Tomar foto"}
+            </Label>
+            {preview && (
+              <img
+                src={preview}
+                alt="Foto adjunta de la entrega"
+                className="max-h-56 w-full rounded-md object-contain bg-[#E7F2F4]"
+              />
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="text-sm font-bold text-[#16303A] dark:text-[#F3F7F8]">
+              Cantidad entregada
+            </h3>
+            {orden.articulos.length === 0 ? (
+              <p className="text-sm text-[#4E6570]">Esta orden no tiene artículos.</p>
+            ) : (
+              orden.articulos.map((art, index) => {
+                const { pendiente } = pendienteArticulo(orden, art, index);
+                return (
+                  <div key={`${art.articulo_id}-${index}`} className="space-y-1.5">
+                    <Label htmlFor={`cant-${index}`}>
+                      {art.articulo_nombre}
+                      {art.codint ? ` · ${art.codint}` : ""}
+                    </Label>
+                    <p className="text-xs text-[#4E6570] dark:text-[#A9C0C8]">
+                      Pedido {art.cantidad} · Pendiente {pendiente}
+                    </p>
+                    <Input
+                      id={`cant-${index}`}
+                      inputMode="decimal"
+                      disabled={pendiente <= 0}
+                      placeholder={pendiente <= 0 ? "Sin pendiente" : "0"}
+                      value={cantidades[String(index)] ?? ""}
+                      onChange={(event) =>
+                        setCantidades((prev) => ({
+                          ...prev,
+                          [String(index)]: event.target.value.replace(/[^\d.,]/g, ""),
+                        }))
+                      }
+                      className="h-12 bg-white text-base"
+                    />
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {error && <p className="text-sm text-red-700">{error}</p>}
+          {mensaje && <p className="text-sm font-bold text-[#1B6454]">{mensaje}</p>}
+
+          <Button
+            type="submit"
+            disabled={guardando}
+            className="h-12 w-full bg-[#1F6B5A] text-base hover:bg-[#184C62]"
+          >
+            {guardando ? "Guardando…" : "Guardar entrega"}
+          </Button>
+        </form>
+      )}
+    </section>
+  );
+}

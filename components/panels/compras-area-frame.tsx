@@ -30,7 +30,7 @@ const areaTones: Record<ComprasAreaTone, { ink: string; wash: string }> = {
 
 type ComprasAreaFrameProps = {
   title: string;
-  description: string;
+  description: React.ReactNode;
   tab: string;
   backHref?: string;
   backLabel?: string;
@@ -120,7 +120,9 @@ export function ComprasFolderList({
         return (
           <li
             key={item.href}
-            className="bg-[#F7FBFC] md:[&:last-child:nth-child(odd)]:col-span-2 dark:bg-[#173038]"
+            className={`bg-[#F7FBFC] md:[&:last-child:nth-child(odd)]:col-span-2 dark:bg-[#173038] ${
+              item.mobileOnly ? "lg:hidden" : item.hideOnMobile ? "hidden md:block" : ""
+            }`}
           >
             <Link
               href={item.href}

@@ -21,6 +21,10 @@ export type ComprasModuleItem = {
   icon: React.ReactNode;
   linkClassName?: string;
   tone?: ComprasAreaTone;
+  /** Se oculta por debajo del breakpoint md. En escritorio sigue visible. */
+  hideOnMobile?: boolean;
+  /** Visible en teléfono y tablet. En escritorio no aparece. */
+  mobileOnly?: boolean;
 };
 
 type ComprasModuleCardProps = {
