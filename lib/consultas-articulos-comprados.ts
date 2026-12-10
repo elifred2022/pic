@@ -145,6 +145,17 @@ export function filtrarArticulosCompradosPorSector(
   return rows.filter((row) => String(row.sector ?? "").trim() === sector);
 }
 
+export function filtrarArticulosCompradosPorProveedor(
+  rows: ArticuloCompradoResumen[],
+  proveedor: string
+): ArticuloCompradoResumen[] {
+  if (!proveedor || proveedor === "todos") return rows;
+  if (proveedor === "__sin__") {
+    return rows.filter((row) => !row.proveedor);
+  }
+  return rows.filter((row) => row.proveedor === proveedor);
+}
+
 export function filtrarOrdenesConsultaPorCodCta(
   ordenes: OrdenCompraConsulta[],
   codCta: string

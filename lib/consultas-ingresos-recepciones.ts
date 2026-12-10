@@ -42,6 +42,7 @@ export type IngresoRecepcionResumen = {
   remitos: number[];
   facturas: number[];
   sector: string;
+  proveedor: string;
 };
 
 function fechaRecepcionKey(fecha?: string | null): string {
@@ -102,6 +103,7 @@ export function resumirIngresosRecepciones(
           remitos: recepcion.remitos,
           facturas: recepcion.facturas,
           sector: fila.sector,
+          proveedor: String(orden.proveedor ?? "").trim(),
         });
       });
     });
@@ -167,6 +169,17 @@ export function filtrarIngresosPorSector(
 ): IngresoRecepcionResumen[] {
   if (!sector || sector === "todos") return rows;
   return rows.filter((row) => String(row.sector ?? "").trim() === sector);
+}
+
+export function filtrarIngresosPorProveedor(
+  rows: IngresoRecepcionResumen[],
+  proveedor: string
+): IngresoRecepcionResumen[] {
+  if (!proveedor || proveedor === "todos") return rows;
+  if (proveedor === "__sin__") {
+    return rows.filter((row) => !row.proveedor);
+  }
+  return rows.filter((row) => row.proveedor === proveedor);
 }
 
 export function filtrarIngresosPorDivisa(

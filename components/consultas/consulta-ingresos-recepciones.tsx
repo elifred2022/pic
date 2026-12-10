@@ -25,6 +25,7 @@ import {
   convertirIngresosRecepcionesAArs,
   filtrarIngresosPorDivisa,
   filtrarIngresosPorFechaRecepcion,
+  filtrarIngresosPorProveedor,
   filtrarIngresosPorSector,
   resumirIngresosRecepciones,
   type IngresoRecepcionResumen,
@@ -114,6 +115,7 @@ export function ConsultaIngresosRecepciones({
   const [fechaHasta, setFechaHasta] = useState("");
   const [filtroDivisa, setFiltroDivisa] = useState<FiltroDivisaIndicador>("todas");
   const [filtroSector, setFiltroSector] = useState("todos");
+  const [filtroProveedor, setFiltroProveedor] = useState("todos");
   const [filtroCodCta, setFiltroCodCta] = useState("todos");
   const [totalizarEnArs, setTotalizarEnArs] = useState(false);
   const [tcUsd, setTcUsd] = useState("");
@@ -177,9 +179,9 @@ export function ConsultaIngresosRecepciones({
   const tiposCambioValidos =
     aplicarArs && tipoCambioUsd !== null && tipoCambioEur !== null;
 
-  const rows = useMemo(() => {
+  const ingresosFiltrados = useMemo(() => {
     const porCuenta = filtrarOrdenesConsultaPorCodCta(ordenes, filtroCodCta);
-    const resumen = filtrarIngresosPorFechaRecepcion(
+    return filtrarIngresosPorFechaRecepcion(
       filtrarIngresosPorSector(
         filtrarIngresosPorDivisa(
           resumirIngresosRecepciones(porCuenta, sectorPorPedido),
@@ -190,15 +192,6 @@ export function ConsultaIngresosRecepciones({
       fechaDesde,
       fechaHasta
     );
-
-    if (!tiposCambioValidos || tipoCambioUsd === null || tipoCambioEur === null) {
-      return resumen;
-    }
-
-    return convertirIngresosRecepcionesAArs(resumen, {
-      usd: tipoCambioUsd,
-      eur: tipoCambioEur,
-    });
   }, [
     ordenes,
     sectorPorPedido,
@@ -209,10 +202,46 @@ export function ConsultaIngresosRecepciones({
     filtroDivisa,
     mostrarPrecios,
     aplicarArs,
-    tiposCambioValidos,
-    tipoCambioUsd,
-    tipoCambioEur,
   ]);
+
+  const proveedores = useMemo(() => {
+    const nombres = new Set<string>();
+    let haySinProveedor = false;
+    for (const row of ingresosFiltrados) {
+      if (row.proveedor) nombres.add(row.proveedor);
+      else haySinProveedor = true;
+    }
+    if (
+      filtroProveedor !== "todos" &&
+      filtroProveedor !== "__sin__" &&
+      !nombres.has(filtroProveedor)
+    ) {
+      nombres.add(filtroProveedor);
+    }
+
+    return {
+      nombres: [...nombres].sort((a, b) =>
+        a.localeCompare(b, "es", { sensitivity: "base" })
+      ),
+      haySinProveedor,
+    };
+  }, [ingresosFiltrados, filtroProveedor]);
+
+  const rows = useMemo(() => {
+    const porProveedor = filtrarIngresosPorProveedor(
+      ingresosFiltrados,
+      filtroProveedor
+    );
+
+    if (!tiposCambioValidos || tipoCambioUsd === null || tipoCambioEur === null) {
+      return porProveedor;
+    }
+
+    return convertirIngresosRecepcionesAArs(porProveedor, {
+      usd: tipoCambioUsd,
+      eur: tipoCambioEur,
+    });
+  }, [ingresosFiltrados, filtroProveedor, tiposCambioValidos, tipoCambioUsd, tipoCambioEur]);
 
   const filtrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
@@ -221,6 +250,7 @@ export function ConsultaIngresosRecepciones({
       (row) =>
         row.articulo.toLowerCase().includes(q) ||
         row.codint.toLowerCase().includes(q) ||
+        row.proveedor.toLowerCase().includes(q) ||
         (mostrarPrecios && row.divisa.toLowerCase().includes(q)) ||
         formatRemitosRecepcion(row.remitos).toLowerCase().includes(q) ||
         formatFacturasRecepcion(row.facturas).toLowerCase().includes(q)
@@ -283,6 +313,7 @@ export function ConsultaIngresosRecepciones({
         ? ([
             "articulo",
             "codint",
+            "proveedor",
             "cant_comprada",
             "cant_entregada",
             "cant_pendiente",
@@ -298,6 +329,7 @@ export function ConsultaIngresosRecepciones({
         : ([
             "articulo",
             "codint",
+            "proveedor",
             "cant_comprada",
             "cant_entregada",
             "cant_pendiente",
@@ -310,6 +342,7 @@ export function ConsultaIngresosRecepciones({
         ? [
             "Artículo",
             "Código",
+            "Proveedor",
             "Cant. comprada",
             "Cant. entregada",
             "Cant. pendiente",
@@ -325,6 +358,7 @@ export function ConsultaIngresosRecepciones({
         : [
             "Artículo",
             "Código",
+            "Proveedor",
             "Cant. comprada",
             "Cant. entregada",
             "Cant. pendiente",
@@ -337,6 +371,7 @@ export function ConsultaIngresosRecepciones({
         const base = {
           articulo: row.articulo,
           codint: row.codint || "",
+          proveedor: row.proveedor,
           cant_comprada: row.cantidadComprada,
           cant_entregada: row.cantidadEntregada,
           cant_pendiente: row.cantidadPendiente,
@@ -397,7 +432,7 @@ export function ConsultaIngresosRecepciones({
           </div>
           <Input
             type="search"
-            placeholder="Buscar artículo, código, remito o factura..."
+            placeholder="Buscar artículo, código, proveedor, remito o factura..."
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
             className="h-8 sm:max-w-xs bg-white text-xs"
@@ -484,6 +519,28 @@ export function ConsultaIngresosRecepciones({
                     {etiquetaSector(sector)}
                   </option>
                 ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="ingresos-filtro-proveedor" className="text-xs text-gray-600">
+                Proveedor
+              </Label>
+              <select
+                id="ingresos-filtro-proveedor"
+                value={filtroProveedor}
+                onChange={(e) => setFiltroProveedor(e.target.value)}
+                title={filtroProveedor !== "todos" ? filtroProveedor : undefined}
+                className="h-8 w-[14rem] min-w-[14rem] max-w-full rounded-md border border-gray-300 bg-white px-2 text-xs text-gray-900 shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <option value="todos">Todos los proveedores</option>
+                {proveedores.nombres.map((nombre) => (
+                  <option key={nombre} value={nombre} title={nombre}>
+                    {nombre}
+                  </option>
+                ))}
+                {proveedores.haySinProveedor && (
+                  <option value="__sin__">Sin proveedor</option>
+                )}
               </select>
             </div>
             <div className="flex flex-col gap-1.5">
@@ -612,6 +669,7 @@ export function ConsultaIngresosRecepciones({
                   <tr>
                     <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Artículo</th>
                     <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Código</th>
+                    <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Proveedor</th>
                     <th className="whitespace-nowrap px-2 py-1.5 font-semibold text-right">
                       Cant. comprada
                     </th>
@@ -659,6 +717,12 @@ export function ConsultaIngresosRecepciones({
                       </td>
                       <td className="whitespace-nowrap px-2 py-1 text-slate-500">
                         {row.codint || "—"}
+                      </td>
+                      <td
+                        className="max-w-[12rem] truncate px-2 py-1 text-slate-700"
+                        title={row.proveedor || undefined}
+                      >
+                        {row.proveedor || "—"}
                       </td>
                       <td className="whitespace-nowrap px-2 py-1 text-right tabular-nums text-slate-800">
                         {formatCantidad(row.cantidadComprada)}
@@ -708,7 +772,7 @@ export function ConsultaIngresosRecepciones({
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold text-slate-800">
-                    <td className="px-2 py-1.5" colSpan={2}>
+                    <td className="px-2 py-1.5" colSpan={3}>
                       Totales ({filtrados.length} ingresos)
                       {tiposCambioValidos ? " en ARS" : ""}
                     </td>

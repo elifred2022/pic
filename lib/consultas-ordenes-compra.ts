@@ -18,6 +18,7 @@ import {
 export type ArticuloOrdenConsultaOc = {
   articulo_id?: string | null;
   articulo_nombre?: string | null;
+  codint?: string | null;
   cantidad?: number | null;
 };
 
@@ -49,6 +50,7 @@ export type ConsultaOrdenCompraFila = {
   fechaPrometida: string;
   fechaEntrega: string;
   articulo: string;
+  codint: string;
   cantidad: number;
   cantidadEntregada: number;
   cantidadPendiente: number;
@@ -106,6 +108,17 @@ export function filtrarFilasConsultaOcPorSector(
   return filas.filter((fila) => String(fila.sector ?? "").trim() === sector);
 }
 
+export function filtrarFilasConsultaOcPorProveedor(
+  filas: ConsultaOrdenCompraFila[],
+  proveedor: string
+): ConsultaOrdenCompraFila[] {
+  if (!proveedor || proveedor === "todos") return filas;
+  if (proveedor === "__sin__") {
+    return filas.filter((fila) => !String(fila.proveedor ?? "").trim());
+  }
+  return filas.filter((fila) => String(fila.proveedor ?? "").trim() === proveedor);
+}
+
 export function filtrarOrdenesConsultaOcPorCodCta(
   ordenes: OrdenCompraConsultaOc[],
   codCta: string
@@ -149,6 +162,7 @@ export function aplanarConsultaOrdenesCompra(
         fechaPrometida,
         fechaEntrega,
         articulo: "—",
+        codint: "",
         cantidad: 0,
         cantidadEntregada: 0,
         cantidadPendiente: 0,
@@ -180,6 +194,7 @@ export function aplanarConsultaOrdenesCompra(
         fechaPrometida,
         fechaEntrega,
         articulo: String(item.articulo_nombre ?? "").trim() || "Sin nombre",
+        codint: String(item.codint ?? "").trim(),
         cantidad,
         cantidadEntregada: entregadas,
         cantidadPendiente: pendientes,

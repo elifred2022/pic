@@ -14,6 +14,7 @@ import { etiquetaSector } from "@/lib/indicadores-compras";
 import { SECTORES_CONSULTA, COD_CTAS_CONSULTA, acortarCodCta } from "@/lib/consultas-articulos-comprados";
 import {
   aplanarConsultaOrdenesCompra,
+  filtrarFilasConsultaOcPorProveedor,
   filtrarFilasConsultaOcPorSector,
   filtrarOrdenesConsultaOcPorCodCta,
   filtrarOrdenesConsultaOcPorFecha,
@@ -96,6 +97,7 @@ export function ConsultaOrdenesCompra() {
   const [fechaDesde, setFechaDesde] = useState("");
   const [fechaHasta, setFechaHasta] = useState("");
   const [filtroSector, setFiltroSector] = useState("todos");
+  const [filtroProveedor, setFiltroProveedor] = useState("todos");
   const [filtroCodCta, setFiltroCodCta] = useState("todos");
   const [exportando, setExportando] = useState(false);
   const [ocultarCumplidos, setOcultarCumplidos] = useState(false);
@@ -219,7 +221,7 @@ export function ConsultaOrdenesCompra() {
     fetchData();
   }, [fetchData]);
 
-  const rows = useMemo(() => {
+  const filasFiltradas = useMemo(() => {
     const porFecha = filtrarOrdenesConsultaOcPorFecha(
       ordenes,
       fechaDesde,
@@ -229,6 +231,34 @@ export function ConsultaOrdenesCompra() {
     const aplanadas = aplanarConsultaOrdenesCompra(filtradas, sectorPorPedido);
     return filtrarFilasConsultaOcPorSector(aplanadas, filtroSector);
   }, [ordenes, sectorPorPedido, fechaDesde, fechaHasta, filtroSector, filtroCodCta]);
+
+  const proveedores = useMemo(() => {
+    const nombres = new Set<string>();
+    let haySinProveedor = false;
+    for (const row of filasFiltradas) {
+      const nombre = String(row.proveedor ?? "").trim();
+      if (nombre) nombres.add(nombre);
+      else haySinProveedor = true;
+    }
+    if (
+      filtroProveedor !== "todos" &&
+      filtroProveedor !== "__sin__" &&
+      !nombres.has(filtroProveedor)
+    ) {
+      nombres.add(filtroProveedor);
+    }
+    return {
+      nombres: [...nombres].sort((a, b) =>
+        a.localeCompare(b, "es", { sensitivity: "base" })
+      ),
+      haySinProveedor,
+    };
+  }, [filasFiltradas, filtroProveedor]);
+
+  const rows = useMemo(
+    () => filtrarFilasConsultaOcPorProveedor(filasFiltradas, filtroProveedor),
+    [filasFiltradas, filtroProveedor]
+  );
 
   const filtrados = useMemo(() => {
     let result = rows.filter((row) => {
@@ -249,7 +279,8 @@ export function ConsultaOrdenesCompra() {
         etiquetaSector(row.sector).toLowerCase().includes(q) ||
         row.estado.toLowerCase().includes(q) ||
         row.proveedor.toLowerCase().includes(q) ||
-        row.articulo.toLowerCase().includes(q)
+        row.articulo.toLowerCase().includes(q) ||
+        row.codint.toLowerCase().includes(q)
     );
   }, [
     rows,
@@ -290,6 +321,7 @@ export function ConsultaOrdenesCompra() {
         "fecha_prometida",
         "fecha_entrega",
         "articulo",
+        "codint",
         "cantidad",
         "cantidad_entregada",
         "cantidad_pendiente",
@@ -305,6 +337,7 @@ export function ConsultaOrdenesCompra() {
         "Fecha prometida",
         "Fecha entrega",
         "Artículo",
+        "Código",
         "Cantidad",
         "Cant. entregada",
         "Cant. pendiente",
@@ -320,6 +353,7 @@ export function ConsultaOrdenesCompra() {
         fecha_prometida: row.fechaPrometida,
         fecha_entrega: row.fechaEntrega,
         articulo: row.articulo,
+        codint: row.codint,
         cantidad: row.cantidad,
         cantidad_entregada: row.cantidadEntregada,
         cantidad_pendiente: row.cantidadPendiente,
@@ -365,7 +399,7 @@ export function ConsultaOrdenesCompra() {
           </div>
           <Input
             type="search"
-            placeholder="Buscar OC, PIC, sector, proveedor o artículo..."
+            placeholder="Buscar OC, PIC, sector, proveedor, artículo o código..."
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
             className="h-8 sm:max-w-xs bg-white text-xs"
@@ -431,6 +465,28 @@ export function ConsultaOrdenesCompra() {
                     {etiquetaSector(sector)}
                   </option>
                 ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="consulta-oc-filtro-proveedor" className="text-xs text-gray-600">
+                Proveedor
+              </Label>
+              <select
+                id="consulta-oc-filtro-proveedor"
+                value={filtroProveedor}
+                onChange={(e) => setFiltroProveedor(e.target.value)}
+                title={filtroProveedor !== "todos" ? filtroProveedor : undefined}
+                className="h-8 w-[14rem] min-w-[14rem] max-w-full rounded-md border border-gray-300 bg-white px-2 text-xs text-gray-900 shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <option value="todos">Todos los proveedores</option>
+                {proveedores.nombres.map((nombre) => (
+                  <option key={nombre} value={nombre} title={nombre}>
+                    {nombre}
+                  </option>
+                ))}
+                {proveedores.haySinProveedor && (
+                  <option value="__sin__">Sin proveedor</option>
+                )}
               </select>
             </div>
             <div className="flex flex-col gap-1.5">
@@ -542,6 +598,7 @@ export function ConsultaOrdenesCompra() {
                   <th className="whitespace-nowrap px-2 py-1.5 font-semibold">F. prometida</th>
                   <th className="whitespace-nowrap px-2 py-1.5 font-semibold">F. entrega</th>
                   <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Artículo</th>
+                  <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Código</th>
                   <th className="whitespace-nowrap px-2 py-1.5 font-semibold text-right">Cantidad</th>
                   <th className="whitespace-nowrap px-2 py-1.5 font-semibold text-right">
                     Cant. entregada
@@ -620,6 +677,9 @@ export function ConsultaOrdenesCompra() {
                     >
                       {row.articulo}
                     </td>
+                    <td className="whitespace-nowrap px-2 py-1 text-slate-500">
+                      {row.codint || "—"}
+                    </td>
                     <td className="whitespace-nowrap px-2 py-1 text-right tabular-nums text-slate-800">
                       {formatCantidad(row.cantidad)}
                     </td>
@@ -634,7 +694,7 @@ export function ConsultaOrdenesCompra() {
               </tbody>
               <tfoot>
                 <tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold text-slate-800">
-                  <td className="px-2 py-1.5" colSpan={9}>
+                  <td className="px-2 py-1.5" colSpan={10}>
                     Totales ({filtrados.length} filas)
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">
