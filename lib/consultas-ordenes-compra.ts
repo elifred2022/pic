@@ -10,8 +10,10 @@ import {
 } from "@/lib/pic-links";
 import {
   mapearSectoresPedidos,
+  mapearSolicitudesPedidos,
   recopilarIdsPedidosDesdeOrdenes,
   sectorPedidoDesdeArticuloId,
+  solicitaPedidoDesdeArticuloId,
   type PedidoSectorConsulta,
 } from "@/lib/consultas-sector-pedido";
 
@@ -41,6 +43,7 @@ export type ConsultaOrdenCompraFila = {
   ordenId: string;
   noc: string;
   pic: string;
+  solicita: string;
   articuloId: string;
   sector: string;
   estado: string;
@@ -99,6 +102,7 @@ export type PedidoConsultaOc = PedidoSectorConsulta;
 
 export const recopilarIdsPedidosConsultaOc = recopilarIdsPedidosDesdeOrdenes;
 export const mapearSectoresPedidosConsultaOc = mapearSectoresPedidos;
+export const mapearSolicitudesPedidosConsultaOc = mapearSolicitudesPedidos;
 
 export function filtrarFilasConsultaOcPorSector(
   filas: ConsultaOrdenCompraFila[],
@@ -132,7 +136,8 @@ export function filtrarOrdenesConsultaOcPorCodCta(
 /** Una fila por artículo de cada orden de compra. */
 export function aplanarConsultaOrdenesCompra(
   ordenes: OrdenCompraConsultaOc[],
-  sectorPorPedido: Record<string, string> = {}
+  sectorPorPedido: Record<string, string> = {},
+  solicitaPorPedido: Record<string, string> = {}
 ): ConsultaOrdenCompraFila[] {
   const rows: ConsultaOrdenCompraFila[] = [];
 
@@ -153,6 +158,7 @@ export function aplanarConsultaOrdenesCompra(
         ordenId,
         noc,
         pic: "—",
+        solicita: "",
         articuloId: "",
         estado,
         proveedor,
@@ -185,6 +191,7 @@ export function aplanarConsultaOrdenesCompra(
         ordenId,
         noc,
         pic: resolvePicDisplay(articuloId),
+        solicita: solicitaPedidoDesdeArticuloId(articuloId, solicitaPorPedido),
         articuloId,
         estado,
         proveedor,

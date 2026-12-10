@@ -3,6 +3,7 @@ import { parsePicFromArticuloId } from "@/lib/pic-links";
 export type PedidoSectorConsulta = {
   id?: number | string | null;
   sector?: string | null;
+  solicita?: string | null;
 };
 
 type OrdenConArticulosPic = {
@@ -53,6 +54,40 @@ export function mapearSectoresPedidos(
   }
 
   return map;
+}
+
+export function mapearSolicitudesPedidos(
+  productivos: PedidoSectorConsulta[],
+  generales: PedidoSectorConsulta[]
+): Record<string, string> {
+  const map: Record<string, string> = {};
+
+  for (const pedido of productivos) {
+    const id = String(pedido.id ?? "").trim();
+    const solicita = String(pedido.solicita ?? "").trim();
+    if (id && solicita) map[clavePedidoSector("productivo", id)] = solicita;
+  }
+  for (const pedido of generales) {
+    const id = String(pedido.id ?? "").trim();
+    const solicita = String(pedido.solicita ?? "").trim();
+    if (id && solicita) map[clavePedidoSector("general", id)] = solicita;
+  }
+
+  return map;
+}
+
+export function solicitaPedidoDesdeArticuloId(
+  articuloId: string,
+  solicitaPorPedido: Record<string, string>
+): string {
+  const parsed = parsePicFromArticuloId(articuloId);
+  if (
+    (parsed.tipo !== "productivo" && parsed.tipo !== "general") ||
+    !parsed.pedidoId
+  ) {
+    return "";
+  }
+  return solicitaPorPedido[clavePedidoSector(parsed.tipo, parsed.pedidoId)] ?? "";
 }
 
 export function sectorPedidoDesdeArticuloId(

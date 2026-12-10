@@ -19,6 +19,7 @@ import {
   filtrarOrdenesConsultaOcPorCodCta,
   filtrarOrdenesConsultaOcPorFecha,
   mapearSectoresPedidosConsultaOc,
+  mapearSolicitudesPedidosConsultaOc,
   recopilarIdsPedidosConsultaOc,
   type ConsultaOrdenCompraFila,
   type OrdenCompraConsultaOc,
@@ -75,7 +76,7 @@ async function fetchPedidosPorIds(
     const chunk = ids.slice(i, i + pageSize);
     const { data, error } = await supabase
       .from(tabla)
-      .select("id, sector")
+      .select("id, sector, solicita")
       .in("id", chunk);
 
     if (error) throw error;
@@ -91,6 +92,9 @@ export function ConsultaOrdenesCompra() {
   const [sectorPorPedido, setSectorPorPedido] = useState<Record<string, string>>(
     {}
   );
+  const [solicitaPorPedido, setSolicitaPorPedido] = useState<
+    Record<string, string>
+  >({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState("");
@@ -206,12 +210,16 @@ export function ConsultaOrdenesCompra() {
       ]);
 
       setSectorPorPedido(mapearSectoresPedidosConsultaOc(productivos, generales));
+      setSolicitaPorPedido(
+        mapearSolicitudesPedidosConsultaOc(productivos, generales)
+      );
       setOrdenes(all);
     } catch (err) {
       console.error("Error cargando consulta de órdenes:", err);
       setError("No se pudieron cargar las órdenes de compra.");
       setOrdenes([]);
       setSectorPorPedido({});
+      setSolicitaPorPedido({});
     } finally {
       setLoading(false);
     }
@@ -228,9 +236,21 @@ export function ConsultaOrdenesCompra() {
       fechaHasta
     );
     const filtradas = filtrarOrdenesConsultaOcPorCodCta(porFecha, filtroCodCta);
-    const aplanadas = aplanarConsultaOrdenesCompra(filtradas, sectorPorPedido);
+    const aplanadas = aplanarConsultaOrdenesCompra(
+      filtradas,
+      sectorPorPedido,
+      solicitaPorPedido
+    );
     return filtrarFilasConsultaOcPorSector(aplanadas, filtroSector);
-  }, [ordenes, sectorPorPedido, fechaDesde, fechaHasta, filtroSector, filtroCodCta]);
+  }, [
+    ordenes,
+    sectorPorPedido,
+    solicitaPorPedido,
+    fechaDesde,
+    fechaHasta,
+    filtroSector,
+    filtroCodCta,
+  ]);
 
   const proveedores = useMemo(() => {
     const nombres = new Set<string>();
@@ -275,6 +295,7 @@ export function ConsultaOrdenesCompra() {
       (row) =>
         row.noc.toLowerCase().includes(q) ||
         row.pic.toLowerCase().includes(q) ||
+        row.solicita.toLowerCase().includes(q) ||
         row.sector.toLowerCase().includes(q) ||
         etiquetaSector(row.sector).toLowerCase().includes(q) ||
         row.estado.toLowerCase().includes(q) ||
@@ -315,6 +336,7 @@ export function ConsultaOrdenesCompra() {
         "estado",
         "noc",
         "pic",
+        "solicita",
         "sector",
         "proveedor",
         "fecha_creacion",
@@ -331,6 +353,7 @@ export function ConsultaOrdenesCompra() {
         "Estado",
         "OC",
         "PIC",
+        "Solicita",
         "Sector",
         "Proveedor",
         "Fecha creación",
@@ -347,6 +370,7 @@ export function ConsultaOrdenesCompra() {
         estado: row.estado || "",
         noc: row.noc || "",
         pic: row.pic === "—" ? "" : row.pic,
+        solicita: row.solicita,
         sector: row.sector || "",
         proveedor: row.proveedor || "",
         fecha_creacion: row.fechaCreacion,
@@ -399,7 +423,7 @@ export function ConsultaOrdenesCompra() {
           </div>
           <Input
             type="search"
-            placeholder="Buscar OC, PIC, sector, proveedor, artículo o código..."
+            placeholder="Buscar OC, PIC, solicita, sector, proveedor, artículo o código..."
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
             className="h-8 sm:max-w-xs bg-white text-xs"
@@ -592,6 +616,7 @@ export function ConsultaOrdenesCompra() {
                   <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Estado</th>
                   <th className="whitespace-nowrap px-2 py-1.5 font-semibold">OC</th>
                   <th className="whitespace-nowrap px-2 py-1.5 font-semibold">PIC</th>
+                  <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Solicita</th>
                   <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Sector</th>
                   <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Proveedor</th>
                   <th className="whitespace-nowrap px-2 py-1.5 font-semibold">F. creación</th>
@@ -651,6 +676,12 @@ export function ConsultaOrdenesCompra() {
                       })()}
                     </td>
                     <td
+                      className="max-w-[10rem] truncate px-2 py-1 text-slate-700"
+                      title={row.solicita || undefined}
+                    >
+                      {row.solicita || "—"}
+                    </td>
+                    <td
                       className="max-w-[9rem] truncate px-2 py-1 text-slate-700"
                       title={row.sector ? etiquetaSector(row.sector) : undefined}
                     >
@@ -694,7 +725,7 @@ export function ConsultaOrdenesCompra() {
               </tbody>
               <tfoot>
                 <tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold text-slate-800">
-                  <td className="px-2 py-1.5" colSpan={10}>
+                  <td className="px-2 py-1.5" colSpan={11}>
                     Totales ({filtrados.length} filas)
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">
