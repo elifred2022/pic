@@ -94,12 +94,88 @@ function descuentoPorcentajeInputValue(art: ArticuloComparativa): string {
   return String(n);
 }
 
+type AltaArticuloGeneral = {
+  articulo: string;
+  descripcion: string;
+  cant: string;
+  observacion: string;
+  cc: string;
+  existencia: string;
+  provsug: string;
+  link: string;
+};
+
+function altaArticuloGeneralVacia(): AltaArticuloGeneral {
+  return {
+    articulo: "",
+    descripcion: "",
+    cant: "1",
+    observacion: "",
+    cc: "",
+    existencia: "0",
+    provsug: "",
+    link: "",
+  };
+}
+
+function parseCantidadPositiva(raw: string): number | null {
+  const texto = raw.trim().replace(",", ".");
+  if (!/^\d+(\.\d+)?$/.test(texto)) return null;
+  const cantidad = Number(texto);
+  if (!Number.isFinite(cantidad) || cantidad <= 0) return null;
+  return cantidad;
+}
+
+function parseExistenciaNoNegativa(raw: string): number | null {
+  const texto = raw.trim().replace(",", ".");
+  if (texto === "") return 0;
+  if (!/^\d+(\.\d+)?$/.test(texto)) return null;
+  const n = Number(texto);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return n;
+}
+
 type ProveedorComparativa = {
   nombreProveedor: string;
   articulos: ArticuloComparativa[];
   total: number;
   presupuesto_path?: string | null;
 };
+
+function alinearComparativaConArticulos(
+  comparativa: ProveedorComparativa[],
+  articulosPedido: { articulo: string; cant: number }[]
+): ProveedorComparativa[] {
+  return comparativa.map((prov) => {
+    const articulos = articulosPedido.map((art, index) => {
+      const porIndice = prov.articulos[index];
+      const existente =
+        porIndice && porIndice.articulo === art.articulo
+          ? porIndice
+          : prov.articulos.find((linea) => linea.articulo === art.articulo);
+      if (existente) {
+        return {
+          ...existente,
+          articulo: art.articulo,
+          cant: art.cant,
+          descuentoPorcentaje: existente.descuentoPorcentaje || 0,
+        };
+      }
+      return {
+        articulo: art.articulo,
+        cant: art.cant,
+        precioUnitario: null,
+        descuentoPorcentaje: 0,
+        subtotal: 0,
+      };
+    });
+    return {
+      ...prov,
+      articulos,
+      total: articulos.reduce((sum, art) => sum + (art.subtotal || 0), 0),
+    };
+  });
+}
 
 type Pedido = {
   id: string;
@@ -115,8 +191,11 @@ type Pedido = {
     descripcion?: string;
     cant: number;
     cant_exist?: number;
+    existencia?: number;
     observacion?: string;
     link?: string;
+    cc?: string | null;
+    provsug?: string | null;
     imagenes?: string[];
   }>; // Array de artículos
   notas?: string;
@@ -197,6 +276,8 @@ export default function ListAdmin() {
   const [ocultarEntregoParcial, setOcultarEntregoParcial] = useState(false);
 
   const [formData, setFormData] = useState<Partial<Pedido>>({});
+  const [altaArticulo, setAltaArticulo] = useState<AltaArticuloGeneral>(altaArticuloGeneralVacia);
+  const [errorNuevoArticulo, setErrorNuevoArticulo] = useState<string | null>(null);
   const [exportandoExcel, setExportandoExcel] = useState(false);
   const [comparativaForm, setComparativaForm] = useState<ProveedorComparativa[] | null>(null);
   const [selectedMobilePedidoId, setSelectedMobilePedidoId] = useState<string | null>(null);
@@ -261,6 +342,8 @@ export default function ListAdmin() {
       alert("Actualizado correctamente");
       setEditingPedido(null);
       setFormData({});
+      setAltaArticulo(altaArticuloGeneralVacia());
+      setErrorNuevoArticulo(null);
       setComparativaForm(null);
       setPresupuestoViewUrls({});
       setPresupuestoUploadErrors({});
@@ -288,7 +371,9 @@ export default function ListAdmin() {
           descuentoPorcentaje: art.descuentoPorcentaje || 0
         }))
       }));
-      setComparativaForm(comparativaConDescuento);
+      setComparativaForm(
+        alinearComparativaConArticulos(comparativaConDescuento, formData.articulos)
+      );
       return;
     }
 
@@ -721,8 +806,69 @@ export default function ListAdmin() {
       setPedidos((prev) => prev.map((p) => (p.id === completo.id ? completo : p)));
     }
     setComparativaForm(null);
+    setAltaArticulo(altaArticuloGeneralVacia());
+    setErrorNuevoArticulo(null);
     setEditingPedido(completo);
     setFormData(buildFormDataFromPedido(completo));
+  };
+
+  const agregarArticuloEdicion = () => {
+    if (!canEdit) return;
+    const nombre = altaArticulo.articulo.trim();
+    if (!nombre) {
+      setErrorNuevoArticulo("El nombre del artículo es obligatorio.");
+      return;
+    }
+    const cant = parseCantidadPositiva(altaArticulo.cant);
+    if (cant === null) {
+      setErrorNuevoArticulo("La cantidad debe ser mayor a 0.");
+      return;
+    }
+    const existencia = parseExistenciaNoNegativa(altaArticulo.existencia);
+    if (existencia === null) {
+      setErrorNuevoArticulo("La existencia no puede ser negativa.");
+      return;
+    }
+
+    const nuevo = {
+      articulo: nombre,
+      descripcion: altaArticulo.descripcion.trim(),
+      cant,
+      cant_exist: existencia,
+      existencia,
+      observacion: altaArticulo.observacion.trim(),
+      cc: altaArticulo.cc.trim() || null,
+      provsug: altaArticulo.provsug.trim() || null,
+      link: altaArticulo.link.trim(),
+      imagenes: [] as string[],
+    };
+
+    setFormData((prev) => ({
+      ...prev,
+      articulos: [...(prev.articulos ?? []), nuevo],
+    }));
+
+    setComparativaForm((prev) => {
+      if (!prev) return prev;
+      const linea: ArticuloComparativa = {
+        articulo: nombre,
+        cant,
+        precioUnitario: null,
+        descuentoPorcentaje: 0,
+        subtotal: 0,
+      };
+      return prev.map((prov) => {
+        const articulos = [...prov.articulos, { ...linea }];
+        return {
+          ...prov,
+          articulos,
+          total: articulos.reduce((sum, art) => sum + (art.subtotal || 0), 0),
+        };
+      });
+    });
+
+    setAltaArticulo(altaArticuloGeneralVacia());
+    setErrorNuevoArticulo(null);
   };
 
   const quitarArticuloEdicion = (index: number) => {
@@ -1696,6 +1842,124 @@ export default function ListAdmin() {
                     <span className="mr-2">📦</span>
                     Artículos Solicitados
                   </h3>
+                  {canEdit && (
+                    <div className="mb-3 rounded border border-gray-200 bg-white p-3">
+                      <p className="mb-2 text-xs font-medium text-gray-700">Agregar artículo</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <label className="text-xs text-gray-700 sm:col-span-2">
+                          Artículo *
+                          <input
+                            type="text"
+                            value={altaArticulo.articulo}
+                            onChange={(e) => {
+                              setAltaArticulo({ ...altaArticulo, articulo: e.target.value });
+                              setErrorNuevoArticulo(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                agregarArticuloEdicion();
+                              }
+                            }}
+                            placeholder="Nombre del artículo"
+                            className="mt-1 w-full px-2 py-1 border border-gray-300 rounded text-xs text-gray-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-200"
+                          />
+                        </label>
+                        <label className="text-xs text-gray-700 sm:col-span-2">
+                          Descripción
+                          <input
+                            type="text"
+                            value={altaArticulo.descripcion}
+                            onChange={(e) =>
+                              setAltaArticulo({ ...altaArticulo, descripcion: e.target.value })
+                            }
+                            placeholder="Descripción del artículo"
+                            className="mt-1 w-full px-2 py-1 border border-gray-300 rounded text-xs text-gray-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-200"
+                          />
+                        </label>
+                        <label className="text-xs text-gray-700">
+                          Cantidad *
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            autoComplete="off"
+                            value={altaArticulo.cant}
+                            onChange={(e) =>
+                              setAltaArticulo({ ...altaArticulo, cant: e.target.value })
+                            }
+                            className="mt-1 w-full px-2 py-1 border border-gray-300 rounded text-xs text-gray-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-200"
+                          />
+                        </label>
+                        <label className="text-xs text-gray-700">
+                          Existencia
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            autoComplete="off"
+                            value={altaArticulo.existencia}
+                            onChange={(e) =>
+                              setAltaArticulo({ ...altaArticulo, existencia: e.target.value })
+                            }
+                            className="mt-1 w-full px-2 py-1 border border-gray-300 rounded text-xs text-gray-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-200"
+                          />
+                        </label>
+                        <label className="text-xs text-gray-700 sm:col-span-2">
+                          Observación
+                          <input
+                            type="text"
+                            value={altaArticulo.observacion}
+                            onChange={(e) =>
+                              setAltaArticulo({ ...altaArticulo, observacion: e.target.value })
+                            }
+                            placeholder="Observación del artículo"
+                            className="mt-1 w-full px-2 py-1 border border-gray-300 rounded text-xs text-gray-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-200"
+                          />
+                        </label>
+                        <label className="text-xs text-gray-700">
+                          Código de cuenta
+                          <input
+                            type="text"
+                            value={altaArticulo.cc}
+                            onChange={(e) => setAltaArticulo({ ...altaArticulo, cc: e.target.value })}
+                            className="mt-1 w-full px-2 py-1 border border-gray-300 rounded text-xs text-gray-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-200"
+                          />
+                        </label>
+                        <label className="text-xs text-gray-700">
+                          Proveedor sugerido
+                          <input
+                            type="text"
+                            value={altaArticulo.provsug}
+                            onChange={(e) =>
+                              setAltaArticulo({ ...altaArticulo, provsug: e.target.value })
+                            }
+                            className="mt-1 w-full px-2 py-1 border border-gray-300 rounded text-xs text-gray-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-200"
+                          />
+                        </label>
+                        <label className="text-xs text-gray-700 sm:col-span-2">
+                          Link de referencia
+                          <input
+                            type="url"
+                            value={altaArticulo.link}
+                            onChange={(e) =>
+                              setAltaArticulo({ ...altaArticulo, link: e.target.value })
+                            }
+                            placeholder="https://ejemplo.com"
+                            className="mt-1 w-full px-2 py-1 border border-gray-300 rounded text-xs text-gray-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-200"
+                          />
+                        </label>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={agregarArticuloEdicion}
+                        className="mt-2 rounded bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700"
+                      >
+                        Agregar
+                      </button>
+                      {errorNuevoArticulo && (
+                        <p className="mt-2 text-xs text-red-600">{errorNuevoArticulo}</p>
+                      )}
+                    </div>
+                  )}
                   {formData.articulos && formData.articulos.length > 0 ? (
                     <div className="space-y-3">
                       {formData.articulos.map((art, index) => (
@@ -1718,8 +1982,16 @@ export default function ListAdmin() {
                           <ArticuloOcAsignada ordenes={ocsEdicion.get(index)} />
                           <div className="grid grid-cols-2 gap-2 mb-2">
                             <div className="text-gray-600 text-xs">Cant. sol: {art.cant}</div>
-                            <div className="text-gray-600 text-xs">Stock: {art.cant_exist}</div>
+                            <div className="text-gray-600 text-xs">
+                              Stock: {Number(art.cant_exist ?? art.existencia) || 0}
+                            </div>
                           </div>
+                          {art.cc ? (
+                            <div className="text-gray-600 text-xs mb-1">Cód. cuenta: {art.cc}</div>
+                          ) : null}
+                          {art.provsug ? (
+                            <div className="text-gray-600 text-xs mb-1">Prov. sug.: {art.provsug}</div>
+                          ) : null}
                           <div className="mb-2">
                             <label className="block text-xs font-medium text-gray-700 mb-1">
                               Descripción:
@@ -1977,7 +2249,11 @@ export default function ListAdmin() {
                                     const descuentoPorcentajeActual = newComparativa[provIndex].articulos[artIndex].descuentoPorcentaje || 0;
                                     
                                     // Obtener la cantidad del artículo original del pedido
-                                    const articuloOriginal = formData.articulos?.find(a => a.articulo === art.articulo);
+                                    const articulosPedido = formData.articulos ?? [];
+                                    const articuloOriginal =
+                                      articulosPedido.length === newComparativa[provIndex].articulos.length
+                                        ? articulosPedido[artIndex]
+                                        : articulosPedido.find((a) => a.articulo === art.articulo);
                                     const cantidad = articuloOriginal?.cant || 0;
                                     
                                     newComparativa[provIndex].articulos[artIndex].precioUnitario = newPrecio;
@@ -2012,7 +2288,11 @@ export default function ListAdmin() {
                                     const newComparativa = [...comparativaForm];
                                     const precioUnitarioActual = newComparativa[provIndex].articulos[artIndex].precioUnitario;
 
-                                    const articuloOriginal = formData.articulos?.find(a => a.articulo === art.articulo);
+                                    const articulosPedido = formData.articulos ?? [];
+                                    const articuloOriginal =
+                                      articulosPedido.length === newComparativa[provIndex].articulos.length
+                                        ? articulosPedido[artIndex]
+                                        : articulosPedido.find((a) => a.articulo === art.articulo);
                                     const cantidad = articuloOriginal?.cant || 0;
 
                                     newComparativa[provIndex].articulos[artIndex].descuentoPorcentajeTexto =
@@ -2261,6 +2541,8 @@ export default function ListAdmin() {
                   onClick={() => {
                     setEditingPedido(null);
                     setComparativaForm(null);
+                    setAltaArticulo(altaArticuloGeneralVacia());
+                    setErrorNuevoArticulo(null);
                     setPresupuestoViewUrls({});
                     setPresupuestoUploadErrors({});
                   }}
