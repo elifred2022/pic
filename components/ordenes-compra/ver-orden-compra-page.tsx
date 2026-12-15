@@ -4329,6 +4329,14 @@ export default function VerOrdenCompraPage() {
                 📋 Pedidos Generales
               </Button>
               <Button
+                onClick={() => router.push("/auth/consultas")}
+                variant="outline"
+                size="sm"
+                className="whitespace-nowrap border-slate-500 text-slate-700 hover:bg-slate-50"
+              >
+                🔍 Consultas
+              </Button>
+              <Button
                 onClick={() => router.push("/auth/ordenes-compra")}
                 variant="outline"
                 size="sm"
