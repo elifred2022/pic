@@ -60,6 +60,54 @@ function fechaRecepcionKey(fecha?: string | null): string {
   return raw.slice(0, 10);
 }
 
+/** Milisegundos de la recepción. `null` si no hay fecha interpretable. */
+function tiempoRecepcion(fecha: string): number | null {
+  if (!fecha || fecha === "sin-fecha") return null;
+
+  const iso = fecha.match(
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/,
+  );
+  if (iso) {
+    return new Date(
+      Number(iso[1]),
+      Number(iso[2]) - 1,
+      Number(iso[3]),
+      Number(iso[4] ?? 0),
+      Number(iso[5] ?? 0),
+      Number(iso[6] ?? 0),
+    ).getTime();
+  }
+
+  const diaMesAnio = fecha.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (diaMesAnio) {
+    return new Date(
+      Number(diaMesAnio[3]),
+      Number(diaMesAnio[2]) - 1,
+      Number(diaMesAnio[1]),
+    ).getTime();
+  }
+
+  const parsed = new Date(fecha);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.getTime();
+}
+
+/** Más reciente primero. Sin fecha de recepción quedan al final. */
+export function ordenarIngresosPorFechaRecepcion<T extends IngresoRecepcionResumen>(
+  rows: T[],
+): T[] {
+  return [...rows].sort((a, b) => {
+    const tiempoA = tiempoRecepcion(a.fechaRecepcionRaw);
+    const tiempoB = tiempoRecepcion(b.fechaRecepcionRaw);
+    if (tiempoA === null && tiempoB === null) {
+      return a.articulo.localeCompare(b.articulo, "es", { sensitivity: "base" });
+    }
+    if (tiempoA === null) return 1;
+    if (tiempoB === null) return -1;
+    if (tiempoB !== tiempoA) return tiempoB - tiempoA;
+    return a.articulo.localeCompare(b.articulo, "es", { sensitivity: "base" });
+  });
+}
+
 /** Una fila por recepción de cada artículo de la orden. */
 export function resumirIngresosRecepciones(
   ordenes: OrdenCompraConsulta[],
@@ -122,13 +170,7 @@ export function resumirIngresosRecepciones(
     });
   }
 
-  return rows.sort((a, b) => {
-    const fechaA = a.fechaRecepcionRaw === "sin-fecha" ? "" : a.fechaRecepcionRaw;
-    const fechaB = b.fechaRecepcionRaw === "sin-fecha" ? "" : b.fechaRecepcionRaw;
-    const byFecha = fechaB.localeCompare(fechaA);
-    if (byFecha !== 0) return byFecha;
-    return a.articulo.localeCompare(b.articulo, "es", { sensitivity: "base" });
-  });
+  return ordenarIngresosPorFechaRecepcion(rows);
 }
 
 function armarFilaLinea(

@@ -29,6 +29,7 @@ import {
   filtrarIngresosPorFechaRecepcion,
   filtrarIngresosPorProveedor,
   filtrarIngresosPorSector,
+  ordenarIngresosPorFechaRecepcion,
   resumirIngresosRecepciones,
   type IngresoRecepcionResumen,
 } from "@/lib/consultas-ingresos-recepciones";
@@ -289,18 +290,20 @@ export function ConsultaIngresosRecepciones({
 
   const filtrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter(
-      (row) =>
-        row.articulo.toLowerCase().includes(q) ||
-        row.codint.toLowerCase().includes(q) ||
-        row.proveedor.toLowerCase().includes(q) ||
-        (mostrarPrecios && row.divisa.toLowerCase().includes(q)) ||
-        formatRemitosRecepcion(row.remitos).toLowerCase().includes(q) ||
-        formatFacturasRecepcion(row.facturas).toLowerCase().includes(q) ||
-        row.pic.toLowerCase().includes(q) ||
-        row.noc.toLowerCase().includes(q)
-    );
+    const coincidencias = !q
+      ? rows
+      : rows.filter(
+          (row) =>
+            row.articulo.toLowerCase().includes(q) ||
+            row.codint.toLowerCase().includes(q) ||
+            row.proveedor.toLowerCase().includes(q) ||
+            (mostrarPrecios && row.divisa.toLowerCase().includes(q)) ||
+            formatRemitosRecepcion(row.remitos).toLowerCase().includes(q) ||
+            formatFacturasRecepcion(row.facturas).toLowerCase().includes(q) ||
+            row.pic.toLowerCase().includes(q) ||
+            row.noc.toLowerCase().includes(q)
+        );
+    return ordenarIngresosPorFechaRecepcion(coincidencias);
   }, [rows, busqueda, mostrarPrecios]);
 
   const totales = useMemo(() => {
