@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { createClient } from "@/lib/supabase/client";
@@ -30,20 +31,17 @@ import {
   getFechaGuardadaParaItem,
   getProcesosConItemsParaTipologia,
 } from "@/lib/panol/estado-obra";
-import {
-  collectTipologiaExtraHeaders,
-  describeExcelImportFormat,
-  estadoObraExcelTipologiaHeaders,
-  parseEstadoObraExcelBuffer,
-  sheetFromRowsWithHeaders,
-  tipologiaToExcelRow,
-} from "@/lib/panol/estado-obra-excel-import";
 import { inicialesDesdeNombre, MARCA_OPERADOR_LONGITUD } from "@/lib/utils";
 import ProgresoProduccionModal, { type OrdenProgreso } from "@/components/panol/ProgresoProduccionModal";
 import TotalArticulosTerminadosModal from "@/components/panol/TotalArticulosTerminadosModal";
 import OrdenesProduccionMobileList from "@/components/lists/panol/OrdenesProduccionMobileList";
-import JSZip from "jszip";
-import * as XLSX from "xlsx";
+
+/** Columnas de la grilla. `estado_obra` y `excel_path` se piden aparte: son el grueso del JSON. */
+const ORDEN_LIST_COLUMNS =
+  "id, created_at, num_carpeta, obra, mes, semana, alertas, url_imagen, url_medicion, usuario_id, observaciones, observaciones_iniciales";
+const LIST_PAGE_SIZE = 40;
+const LIST_FETCH_SIZE = 1000;
+const ESTADO_OBRA_CHUNK = 15;
 
 const ESTADO_OBRA_KEY_SEP = "::";
 
@@ -211,7 +209,11 @@ function ordenExcelMeta(orden: { num_carpeta?: string | null; obra?: string | nu
   };
 }
 
-function downloadXlsxWorkbook(wb: XLSX.WorkBook, filename: string) {
+function downloadXlsxWorkbook(
+  XLSX: typeof import("xlsx"),
+  wb: import("xlsx").WorkBook,
+  filename: string,
+) {
   const buf = XLSX.write(wb, { type: "array", bookType: "xlsx" });
   const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const url = URL.createObjectURL(blob);
@@ -313,6 +315,55 @@ function formatEstadoObraSummary(data: EstadoObraConTipologias): string {
     if (subParts.length > 0) parts.push(`${t.nombre} (${subParts.join("; ")})`);
   }
   return parts.join(" | ");
+}
+
+/** Resumen de la grilla sin recorrer métricas ni el backup del JSON. */
+function resumenListaEstadoObra(val: unknown): {
+  summary: string;
+  completed: number;
+  total: number;
+  percent: number;
+} {
+  const empty = { summary: "", completed: 0, total: 0, percent: 0 };
+  if (!val || typeof val !== "object" || Array.isArray(val)) return empty;
+  const obj = val as Record<string, unknown>;
+  if (!Array.isArray(obj.tipologias)) {
+    const parsed = parseEstadoObra(val);
+    const progress = getArticulosTerminadosProgress(val);
+    return { summary: formatEstadoObraSummary(parsed), ...progress };
+  }
+  const parts: string[] = [];
+  for (const raw of obj.tipologias) {
+    if (!raw || typeof raw !== "object") continue;
+    const tipologia = raw as Record<string, unknown>;
+    const nombre = typeof tipologia.nombre === "string" ? tipologia.nombre : "Tipología";
+    const estados = tipologia.estados;
+    if (!estados || typeof estados !== "object" || Array.isArray(estados)) continue;
+    const subParts: string[] = [];
+    for (const [proceso, items] of Object.entries(estados as Record<string, unknown>)) {
+      if (!items || typeof items !== "object" || Array.isArray(items)) continue;
+      const itemStrs = Object.entries(items as Record<string, unknown>)
+        .map(([item, fecha]) => {
+          const fechaStr = typeof fecha === "string" ? fecha : "";
+          return fechaStr ? `${item} (${formatFechaISO(fechaStr)})` : item;
+        })
+        .filter(Boolean);
+      if (itemStrs.length > 0) subParts.push(`${proceso}: ${itemStrs.join(", ")}`);
+    }
+    if (subParts.length > 0) parts.push(`${nombre} (${subParts.join("; ")})`);
+  }
+  const total = obj.tipologias.length;
+  let completed = 0;
+  const articuloTerminado = obj.articuloTerminado;
+  if (articuloTerminado && typeof articuloTerminado === "object" && !Array.isArray(articuloTerminado)) {
+    for (const item of Object.values(articuloTerminado as Record<string, unknown>)) {
+      if (item && typeof item === "object" && "terminado" in item && (item as { terminado?: unknown }).terminado) {
+        completed++;
+      }
+    }
+  }
+  const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+  return { summary: parts.join(" | "), completed, total, percent };
 }
 
 type ExcelPathItem = { url: string; name: string; path: string };
@@ -1111,6 +1162,8 @@ export default function ListOrdenesProduccion() {
   const [importandoEstadoObra, setImportandoEstadoObra] = useState(false);
   const [showProgresoModal, setShowProgresoModal] = useState(false);
   const [showTotalArticulosModal, setShowTotalArticulosModal] = useState(false);
+  const [preparandoVista, setPreparandoVista] = useState<null | "progreso" | "totales">(null);
+  const [listPage, setListPage] = useState(0);
   const [selectedMobileOrdenId, setSelectedMobileOrdenId] = useState<string | null>(null);
   const estadoObraFileInputRef = React.useRef<HTMLInputElement>(null);
   const estadoObraInicialRef = React.useRef<{ tipologias: TipologiaItem[]; fechas: Record<string, string> } | null>(null);
@@ -1166,33 +1219,116 @@ export default function ListOrdenesProduccion() {
     !isReadOnly ||
     isAprobEmail(userEmail ?? "", userRol) ||
     isTabletEmail(userEmail, userRol);
-  const supabase = createClient();
+  const supabase = useRef(createClient()).current;
+  const listGenRef = useRef(0);
+  const estadoObraLoadedRef = useRef(new Set<string>());
+  const estadoObraInflightRef = useRef(new Map<string, Promise<void>>());
+  const estadoObraByIdRef = useRef(new Map<string, unknown>());
+
+  const rememberEstadoObra = useCallback((id: string, estado: unknown) => {
+    estadoObraLoadedRef.current.add(id);
+    estadoObraByIdRef.current.set(id, estado);
+  }, []);
+
+  const fetchEstadoObraByIds = useCallback(async (ids: string[]) => {
+    const gen = listGenRef.current;
+    const unique = [...new Set(ids)].filter((id) => id);
+    const waitFor: Promise<void>[] = [];
+    const missing: string[] = [];
+    for (const id of unique) {
+      if (estadoObraLoadedRef.current.has(id)) continue;
+      const inflight = estadoObraInflightRef.current.get(id);
+      if (inflight) {
+        waitFor.push(inflight);
+        continue;
+      }
+      missing.push(id);
+    }
+
+    const chunks: string[][] = [];
+    for (let i = 0; i < missing.length; i += ESTADO_OBRA_CHUNK) {
+      chunks.push(missing.slice(i, i + ESTADO_OBRA_CHUNK));
+    }
+
+    const loadChunk = (chunk: string[]) => {
+      const run = (async () => {
+        try {
+          const { data, error } = await supabase
+            .from("ordenes_produccion")
+            .select("id, estado_obra")
+            .in("id", chunk);
+          if (gen !== listGenRef.current) return;
+          if (error) {
+            console.error("Error cargando estado de obra:", error);
+            return;
+          }
+          const byId = new Map((data ?? []).map((row) => [row.id as string, row.estado_obra]));
+          for (const id of chunk) {
+            estadoObraLoadedRef.current.add(id);
+            if (byId.has(id)) estadoObraByIdRef.current.set(id, byId.get(id));
+          }
+          setOrdenes((prev) =>
+            prev.map((orden) =>
+              byId.has(orden.id) ? { ...orden, estado_obra: byId.get(orden.id) } : orden,
+            ),
+          );
+        } finally {
+          if (gen === listGenRef.current) {
+            for (const id of chunk) estadoObraInflightRef.current.delete(id);
+          }
+        }
+      })();
+      for (const id of chunk) estadoObraInflightRef.current.set(id, run);
+      return run;
+    };
+
+    for (let i = 0; i < chunks.length; i += 3) {
+      if (gen !== listGenRef.current) break;
+      await Promise.all(chunks.slice(i, i + 3).map((chunk) => loadChunk(chunk)));
+    }
+    await Promise.all(waitFor);
+  }, [supabase]);
 
   const fetchOrdenes = useCallback(async () => {
-    const {
-      data: { user },
-      error: userError,
-    } = await supabase.auth.getUser();
-
-    if (userError) {
-      console.error("Error obteniendo el usuario:", userError);
-      setLoading(false);
-      return;
+    const gen = ++listGenRef.current;
+    estadoObraLoadedRef.current = new Set();
+    estadoObraInflightRef.current = new Map();
+    estadoObraByIdRef.current = new Map();
+    const { data: sessionData } = await supabase.auth.getSession();
+    let user = sessionData.session?.user ?? null;
+    if (!user) {
+      const { data, error: userError } = await supabase.auth.getUser();
+      if (userError) {
+        console.error("Error obteniendo el usuario:", userError);
+        if (gen === listGenRef.current) setLoading(false);
+        return;
+      }
+      user = data.user;
     }
 
     if (!user) {
       console.warn("No hay usuario logueado");
-      setLoading(false);
+      if (gen === listGenRef.current) setLoading(false);
       return;
     }
 
-    const { data: perfil } = await supabase
+    const profilePromise = supabase
       .from("usuarios")
       .select("nombre, rol")
       .eq("uuid", user.id)
       .single();
-    const rol = perfil?.rol ?? null;
 
+    const firstPagePromise = supabase
+      .from("ordenes_produccion")
+      .select(ORDEN_LIST_COLUMNS)
+      .order("created_at", { ascending: false })
+      .range(0, LIST_FETCH_SIZE - 1);
+
+    const [perfilRes, firstPageRes] = await Promise.all([profilePromise, firstPagePromise]);
+    if (gen !== listGenRef.current) return;
+
+    const perfil = perfilRes.data;
+    const rol = perfil?.rol ?? null;
     setIsReadOnly(
       isOrdenesProduccionSoloVista(user.email, rol) ||
         isAprobEmail(user.email, rol) ||
@@ -1202,21 +1338,48 @@ export default function ListOrdenesProduccion() {
     setUserRol(rol);
     setUserNombre(perfil?.nombre?.trim() ?? "");
 
-    let query = supabase
-      .from("ordenes_produccion")
-      .select("*")
-      .order("created_at", { ascending: false });
-    if (!canAccessOrdenesProduccion(user.email, rol)) {
-      query = query.eq("usuario_id", user.id);
-    }
-    const { data, error } = await query;
+    const publish = (rows: OrdenProduccion[]) => {
+      const visibles = canAccessOrdenesProduccion(user.email, rol)
+        ? rows
+        : rows.filter((orden) => orden.usuario_id === user.id);
+      setOrdenes(
+        visibles.map((orden) =>
+          estadoObraByIdRef.current.has(orden.id)
+            ? { ...orden, estado_obra: estadoObraByIdRef.current.get(orden.id) }
+            : orden,
+        ),
+      );
+    };
 
-    if (error) {
-      console.error("Error cargando órdenes de producción:", error);
-    } else {
-      setOrdenes(data ?? []);
+    if (firstPageRes.error) {
+      console.error("Error cargando órdenes de producción:", firstPageRes.error);
+      setLoading(false);
+      return;
     }
+
+    const acumuladas = (firstPageRes.data ?? []) as OrdenProduccion[];
+    publish(acumuladas);
     setLoading(false);
+
+    let from = LIST_FETCH_SIZE;
+    while (acumuladas.length >= from) {
+      const { data, error } = await supabase
+        .from("ordenes_produccion")
+        .select(ORDEN_LIST_COLUMNS)
+        .order("created_at", { ascending: false })
+        .range(from, from + LIST_FETCH_SIZE - 1);
+      if (gen !== listGenRef.current) return;
+      if (error) {
+        console.error("Error cargando órdenes de producción:", error);
+        return;
+      }
+      const batch = (data ?? []) as OrdenProduccion[];
+      if (batch.length === 0) break;
+      acumuladas.push(...batch);
+      publish(acumuladas);
+      if (batch.length < LIST_FETCH_SIZE) break;
+      from += LIST_FETCH_SIZE;
+    }
   }, [supabase]);
 
   useEffect(() => {
@@ -1318,6 +1481,7 @@ export default function ListOrdenesProduccion() {
       alert(`${errorMensaje}: ${error.message}`);
       return false;
     }
+    rememberEstadoObra(ordenId, estadoObraActualizado);
     setOrdenes((prev) =>
       prev.map((o) =>
         o.id === ordenId
@@ -1457,6 +1621,9 @@ export default function ListOrdenesProduccion() {
     }
     setImportandoEstadoObra(true);
     try {
+      const { parseEstadoObraExcelBuffer, describeExcelImportFormat } = await import(
+        "@/lib/panol/estado-obra-excel-import"
+      );
       const data = await file.arrayBuffer();
       const nuevas = parseEstadoObraExcelBuffer(data);
       setEstadoObraTipologias((prev) => [...prev, ...nuevas]);
@@ -1791,6 +1958,7 @@ export default function ListOrdenesProduccion() {
       if (refreshList) {
         await fetchOrdenes();
       } else {
+        rememberEstadoObra(estadoObraOrden.id, data.estado_obra);
         setOrdenes((prev) =>
           prev.map((o) => (o.id === estadoObraOrden.id ? { ...o, estado_obra: data.estado_obra } : o))
         );
@@ -1805,7 +1973,7 @@ export default function ListOrdenesProduccion() {
     }
     estadoObraSavingRef.current = false;
     setUpdatingEstadoObra(false);
-  }, [estadoObraOrden, supabase, fetchOrdenes, ordenes, userEmail, userRol]);
+  }, [estadoObraOrden, supabase, fetchOrdenes, ordenes, userEmail, userRol, rememberEstadoObra]);
 
   const handleUpdateEstadoObra = () => saveEstadoObraToSupabase(true, true);
 
@@ -1944,6 +2112,7 @@ export default function ListOrdenesProduccion() {
     }
     setDownloadingOrdenId(orden.id);
     try {
+      const { default: JSZip } = await import("jszip");
       const zip = new JSZip();
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
@@ -2006,9 +2175,12 @@ export default function ListOrdenesProduccion() {
     }
   };
 
-  const handleDownloadTerminados = () => {
+  const handleDownloadTerminados = async (ordenesFuente: OrdenProduccion[]) => {
+    const { collectTipologiaExtraHeaders, estadoObraExcelTipologiaHeaders, sheetFromRowsWithHeaders, tipologiaToExcelRow } =
+      await import("@/lib/panol/estado-obra-excel-import");
+    const XLSX = await import("xlsx");
     const pendientes: Array<{ orden: OrdenProduccion; tipologia: TipologiaItem; fecha: string }> = [];
-    for (const orden of filteredOrdenes) {
+    for (const orden of ordenesFuente) {
       const session = buildEstadoObraCheckboxState(orden.estado_obra);
       const fecha = orden.created_at ? formatFechaISO(orden.created_at) : "—";
       session.tipologias.forEach((tipologia, idx) => {
@@ -2032,28 +2204,23 @@ export default function ListOrdenesProduccion() {
       ...ordenExcelMeta(orden, fecha),
       ...tipologiaToExcelRow(tipologia, extraHeaders),
     }));
-    setDescargandoExcel(true);
-    try {
-      const ws = sheetFromRowsWithHeaders(rows, headers);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Artículos terminados");
-      downloadXlsxWorkbook(wb, `articulos-terminados-${new Date().toISOString().slice(0, 10)}.xlsx`);
-    } catch (err) {
-      console.error("Error al descargar:", err);
-      alert("Error al generar el archivo Excel.");
-    } finally {
-      setDescargandoExcel(false);
-    }
+    const ws = sheetFromRowsWithHeaders(rows, headers);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Artículos terminados");
+    downloadXlsxWorkbook(XLSX, wb, `articulos-terminados-${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
-  const handleDownloadProcesosTerminados = () => {
+  const handleDownloadProcesosTerminados = async (ordenesFuente: OrdenProduccion[]) => {
+    const { collectTipologiaExtraHeaders, estadoObraExcelTipologiaHeaders, sheetFromRowsWithHeaders, tipologiaToExcelRow } =
+      await import("@/lib/panol/estado-obra-excel-import");
+    const XLSX = await import("xlsx");
     const pendientes: Array<{
       orden: OrdenProduccion;
       tipologia: TipologiaItem;
       fecha: string;
       proceso: string;
     }> = [];
-    for (const orden of filteredOrdenes) {
+    for (const orden of ordenesFuente) {
       const session = buildEstadoObraCheckboxState(orden.estado_obra);
       const fecha = orden.created_at ? formatFechaISO(orden.created_at) : "—";
       session.tipologias.forEach((tipologia, tipIdx) => {
@@ -2078,21 +2245,16 @@ export default function ListOrdenesProduccion() {
       ...tipologiaToExcelRow(tipologia, extraHeaders),
       Proceso: proceso,
     }));
-    setDescargandoExcel(true);
-    try {
-      const ws = sheetFromRowsWithHeaders(rows, headers);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Procesos terminados");
-      downloadXlsxWorkbook(wb, `procesos-terminados-${new Date().toISOString().slice(0, 10)}.xlsx`);
-    } catch (err) {
-      console.error("Error al descargar:", err);
-      alert("Error al generar el archivo Excel.");
-    } finally {
-      setDescargandoExcel(false);
-    }
+    const ws = sheetFromRowsWithHeaders(rows, headers);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Procesos terminados");
+    downloadXlsxWorkbook(XLSX, wb, `procesos-terminados-${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
-  const handleDownloadEstadisticasIniciales = () => {
+  const handleDownloadEstadisticasIniciales = async (ordenesFuente: OrdenProduccion[]) => {
+    const { collectTipologiaExtraHeaders, estadoObraExcelTipologiaHeaders, sheetFromRowsWithHeaders, tipologiaToExcelRow } =
+      await import("@/lib/panol/estado-obra-excel-import");
+    const XLSX = await import("xlsx");
     const pendientes: Array<{
       orden: OrdenProduccion;
       tipologia: TipologiaItem;
@@ -2102,7 +2264,7 @@ export default function ListOrdenesProduccion() {
       iniciales: string;
       fechaItem: string;
     }> = [];
-    for (const orden of filteredOrdenes) {
+    for (const orden of ordenesFuente) {
       const session = buildEstadoObraCheckboxState(orden.estado_obra);
       const fechaOrden = orden.created_at ? formatFechaISO(orden.created_at) : "—";
       for (const [key, ini] of Object.entries(session.inicialesPorItem)) {
@@ -2145,9 +2307,7 @@ export default function ListOrdenesProduccion() {
       Iniciales: iniciales,
       "Fecha ítem": fechaItem,
     }));
-    setDescargandoExcel(true);
-    try {
-      const wb = XLSX.utils.book_new();
+    const wb = XLSX.utils.book_new();
       const conteoIniciales = new Map<string, number>();
       for (const row of rows) {
         const ini = row.Iniciales || "";
@@ -2160,23 +2320,34 @@ export default function ListOrdenesProduccion() {
       XLSX.utils.book_append_sheet(wb, wsResumen, "Resumen por iniciales");
       const ws = sheetFromRowsWithHeaders(rows, headers);
       XLSX.utils.book_append_sheet(wb, ws, "Detalle por proceso");
-      downloadXlsxWorkbook(wb, `procesos-terminados-operarios-${new Date().toISOString().slice(0, 10)}.xlsx`);
+      downloadXlsxWorkbook(XLSX, wb, `procesos-terminados-operarios-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+
+  const ordenesConEstado = (fuente: OrdenProduccion[]) =>
+    fuente.map((orden) =>
+      estadoObraByIdRef.current.has(orden.id)
+        ? { ...orden, estado_obra: estadoObraByIdRef.current.get(orden.id) }
+        : orden,
+    );
+
+  const handleDescargarExcelSeleccionado = async () => {
+    if (!excelDownloadTipo) {
+      alert("Selecciona un tipo de descarga.");
+      return;
+    }
+    setDescargandoExcel(true);
+    try {
+      await fetchEstadoObraByIds(filteredOrdenes.map((orden) => orden.id));
+      const fuente = ordenesConEstado(filteredOrdenes);
+      if (excelDownloadTipo === "articulos") await handleDownloadTerminados(fuente);
+      else if (excelDownloadTipo === "procesos") await handleDownloadProcesosTerminados(fuente);
+      else if (excelDownloadTipo === "operarios") await handleDownloadEstadisticasIniciales(fuente);
     } catch (err) {
       console.error("Error al descargar:", err);
       alert("Error al generar el archivo Excel.");
     } finally {
       setDescargandoExcel(false);
     }
-  };
-
-  const handleDescargarExcelSeleccionado = () => {
-    if (!excelDownloadTipo) {
-      alert("Selecciona un tipo de descarga.");
-      return;
-    }
-    if (excelDownloadTipo === "articulos") handleDownloadTerminados();
-    else if (excelDownloadTipo === "procesos") handleDownloadProcesosTerminados();
-    else if (excelDownloadTipo === "operarios") handleDownloadEstadisticasIniciales();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -2347,6 +2518,36 @@ export default function ListOrdenesProduccion() {
     });
   }, [searchFilteredOrdenes, fechaDesde, fechaHasta]);
 
+  const pageCount = Math.max(1, Math.ceil(filteredOrdenes.length / LIST_PAGE_SIZE));
+  const currentPage = Math.min(listPage, pageCount - 1);
+  const pageOrdenes = useMemo(() => {
+    const start = currentPage * LIST_PAGE_SIZE;
+    return filteredOrdenes.slice(start, start + LIST_PAGE_SIZE);
+  }, [filteredOrdenes, currentPage]);
+  const pageIdsKey = pageOrdenes.map((orden) => orden.id).join(",");
+
+  useEffect(() => {
+    setListPage(0);
+  }, [search, fechaDesde, fechaHasta]);
+
+  useEffect(() => {
+    if (!pageIdsKey) return;
+    void fetchEstadoObraByIds(pageIdsKey.split(","));
+  }, [pageIdsKey, fetchEstadoObraByIds]);
+
+  const pageEstadoUi = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof resumenListaEstadoObra>>();
+    for (const orden of pageOrdenes) {
+      if (orden.estado_obra === undefined && !estadoObraLoadedRef.current.has(orden.id)) continue;
+      map.set(orden.id, resumenListaEstadoObra(orden.estado_obra));
+    }
+    return map;
+  }, [pageOrdenes]);
+
+  const avancePendiente = pageOrdenes.some(
+    (orden) => orden.estado_obra === undefined && !estadoObraLoadedRef.current.has(orden.id),
+  );
+
   const estadoObraTipologiasFiltradas = estadoObraTipologias
     .map((tipologia, idx) => ({ tipologia, idx }))
     .filter(({ tipologia }) => {
@@ -2395,7 +2596,11 @@ export default function ListOrdenesProduccion() {
   };
 
   const renderArticulosProgress = (orden: OrdenProduccion) => {
-    const { completed, total, percent } = getArticulosTerminadosProgress(orden.estado_obra);
+    const { completed, total, percent } = pageEstadoUi.get(orden.id) ?? {
+      completed: 0,
+      total: 0,
+      percent: 0,
+    };
     if (total === 0) return null;
     return (
       <div className="w-full rounded-lg bg-gray-50 p-3 border border-gray-100">
@@ -2555,19 +2760,41 @@ export default function ListOrdenesProduccion() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowProgresoModal(true)}
-              className="min-h-12 rounded-md border border-[#C5D5DA] bg-white px-4 py-2.5 text-sm font-bold text-[#16303A] hover:bg-[#E7F2F4] touch-manipulation"
+              disabled={preparandoVista !== null}
+              onClick={() => {
+                void (async () => {
+                  setPreparandoVista("progreso");
+                  try {
+                    await fetchEstadoObraByIds(filteredOrdenes.map((orden) => orden.id));
+                    setShowProgresoModal(true);
+                  } finally {
+                    setPreparandoVista(null);
+                  }
+                })();
+              }}
+              className="min-h-12 rounded-md border border-[#C5D5DA] bg-white px-4 py-2.5 text-sm font-bold text-[#16303A] hover:bg-[#E7F2F4] touch-manipulation disabled:cursor-not-allowed disabled:opacity-50"
               title="Ver barra de progreso de producción"
             >
-              Ver progreso
+              {preparandoVista === "progreso" ? "Cargando avance..." : "Ver progreso"}
             </button>
             <button
               type="button"
-              onClick={() => setShowTotalArticulosModal(true)}
-              className="min-h-12 rounded-md border border-[#C5D5DA] bg-white px-4 py-2.5 text-sm font-bold text-[#16303A] hover:bg-[#E7F2F4] touch-manipulation"
+              disabled={preparandoVista !== null}
+              onClick={() => {
+                void (async () => {
+                  setPreparandoVista("totales");
+                  try {
+                    await fetchEstadoObraByIds(searchFilteredOrdenes.map((orden) => orden.id));
+                    setShowTotalArticulosModal(true);
+                  } finally {
+                    setPreparandoVista(null);
+                  }
+                })();
+              }}
+              className="min-h-12 rounded-md border border-[#C5D5DA] bg-white px-4 py-2.5 text-sm font-bold text-[#16303A] hover:bg-[#E7F2F4] touch-manipulation disabled:cursor-not-allowed disabled:opacity-50"
               title="Ver total de artículos terminados"
             >
-              Total de artículos terminados
+              {preparandoVista === "totales" ? "Cargando avance..." : "Total de artículos terminados"}
             </button>
           </div>
           {!sinGestionCarpetaExcel && (
@@ -2603,7 +2830,7 @@ export default function ListOrdenesProduccion() {
             id: o.id,
             num_carpeta: o.num_carpeta,
             obra: o.obra,
-            estado_obra: o.estado_obra,
+            estado_obra: estadoObraByIdRef.current.get(o.id) ?? o.estado_obra,
             url_imagen: o.url_imagen,
             url_medicion: o.url_medicion,
           }))}
@@ -2637,7 +2864,7 @@ export default function ListOrdenesProduccion() {
           ordenes={searchFilteredOrdenes.map((o) => ({
             id: o.id,
             created_at: o.created_at,
-            estado_obra: o.estado_obra,
+            estado_obra: estadoObraByIdRef.current.get(o.id) ?? o.estado_obra,
           }))}
           fechaDesdeInicial={fechaDesde}
           fechaHastaInicial={fechaHasta}
@@ -3522,7 +3749,7 @@ export default function ListOrdenesProduccion() {
           <p className="px-4 py-10 text-center text-gray-400 text-sm">Cargando lista…</p>
         ) : !isDesktopViewport ? (
           <OrdenesProduccionMobileList
-            ordenes={filteredOrdenes}
+            ordenes={pageOrdenes}
             selectedId={selectedMobileOrdenId}
             onSelect={selectMobileOrden}
             onClearSelection={() => setSelectedMobileOrdenId(null)}
@@ -3536,7 +3763,7 @@ export default function ListOrdenesProduccion() {
             onOpenEstado={handleOpenEstadoObra}
             renderProgress={renderArticulosProgress}
             renderImagenButtons={(orden) => renderOrdenImagenButtons(orden, true)}
-            estadoSummary={(orden) => formatEstadoObraSummary(parseEstadoObra(orden.estado_obra))}
+            estadoSummary={(orden) => pageEstadoUi.get(orden.id)?.summary ?? ""}
             renderObraCell={(orden) => (
               <ObraConObservaciones
                 orden={orden}
@@ -3575,7 +3802,7 @@ export default function ListOrdenesProduccion() {
                     </td>
                   </tr>
                 ) : (
-                  filteredOrdenes.map((orden) => (
+                  pageOrdenes.map((orden) => (
                     <tr key={orden.id} className="hover:bg-[#E7F2F4]">
                       {showAccionesColumn && (
                         <td className={cellClass}>
@@ -3599,8 +3826,9 @@ export default function ListOrdenesProduccion() {
                               </>
                             )}
                             {(() => {
-                              const { completed, total, percent } = getArticulosTerminadosProgress(orden.estado_obra);
-                              if (total === 0) return null;
+                              const ui = pageEstadoUi.get(orden.id);
+                              if (!ui || ui.total === 0) return null;
+                              const { completed, total, percent } = ui;
                               return (
                                 <div className="w-full min-w-[80px] mt-1">
                                   <div className="flex justify-between text-xs text-gray-500 mb-0.5">
@@ -3653,8 +3881,7 @@ export default function ListOrdenesProduccion() {
                           Estado
                         </button>
                         {(() => {
-                          const data = parseEstadoObra(orden.estado_obra);
-                          const summary = formatEstadoObraSummary(data);
+                          const summary = pageEstadoUi.get(orden.id)?.summary ?? "";
                           return summary ? (
                             <span className="ml-1 text-xs text-gray-500 block mt-1" title={summary}>
                               {summary.length > 50 ? `${summary.slice(0, 47)}...` : summary}
@@ -3672,6 +3899,40 @@ export default function ListOrdenesProduccion() {
             </table>
           </div>
         )}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#D3E0E3] px-4 py-3 text-sm text-[#4E6570]">
+          <span>
+            {filteredOrdenes.length === 0
+              ? "0 obras"
+              : `${currentPage * LIST_PAGE_SIZE + 1}–${Math.min(
+                  filteredOrdenes.length,
+                  (currentPage + 1) * LIST_PAGE_SIZE,
+                )} de ${filteredOrdenes.length}`}
+            {avancePendiente ? " · cargando avance…" : ""}
+          </span>
+          {pageCount > 1 && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={currentPage === 0}
+                onClick={() => setListPage(currentPage - 1)}
+                className="rounded-md border border-[#C5D5DA] bg-white px-3 py-2 text-sm font-bold text-[#16303A] hover:bg-[#E7F2F4] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Anterior
+              </button>
+              <span>
+                Página {currentPage + 1} de {pageCount}
+              </span>
+              <button
+                type="button"
+                disabled={currentPage >= pageCount - 1}
+                onClick={() => setListPage(currentPage + 1)}
+                className="rounded-md border border-[#C5D5DA] bg-white px-3 py-2 text-sm font-bold text-[#16303A] hover:bg-[#E7F2F4] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Siguiente
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
