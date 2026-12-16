@@ -10,7 +10,6 @@ import {
 import { VerMasLista } from "@/components/lists/ver-mas-lista";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import * as XLSX from "xlsx";
 import PedidosGeneralesAdminMobileList from "@/components/lists/admin/PedidosGeneralesAdminMobileList";
 import { OcBackLink } from "@/components/ordenes-compra/oc-back-link";
 import { ArticuloImagenesThumbs } from "@/components/pedidos/articulo-imagenes-thumbs";
@@ -348,7 +347,7 @@ export default function ListAdmin() {
       setPresupuestoViewUrls({});
       setPresupuestoUploadErrors({});
       try {
-        setPedidos(await cargarListaPic<Pedido>(supabase));
+        await cargarListaPic<Pedido>(supabase, undefined, setPedidos);
       } catch (error) {
         console.error("Error cargando pedidos:", error);
       }
@@ -474,7 +473,7 @@ export default function ListAdmin() {
     return true;
   });
 
-  const descargarExcel = () => {
+  const descargarExcel = async () => {
     const filas = filteredPedidos.flatMap((pedido) =>
       (pedido.articulos ?? []).map((art) => ({
         articulo: art.articulo ?? "",
@@ -488,8 +487,9 @@ export default function ListAdmin() {
 
     if (filas.length === 0) return;
 
+    setExportandoExcel(true);
     try {
-      setExportandoExcel(true);
+      const XLSX = await import("xlsx");
 
       const headers = [
         "articulo",
@@ -911,7 +911,7 @@ export default function ListAdmin() {
       alert("Pedido eliminado");
       setSelectedMobilePedidoId((prev) => (prev === pedido.id ? null : prev));
       try {
-        setPedidos(await cargarListaPic<Pedido>(supabase));
+        await cargarListaPic<Pedido>(supabase, undefined, setPedidos);
       } catch (error) {
         console.error("Error cargando pedidos:", error);
       }
@@ -1301,21 +1301,25 @@ export default function ListAdmin() {
 
   // Cargar datos tabla pic
   useEffect(() => {
+    let cancelado = false;
     const fetchPedidos = async () => {
       try {
-        setPedidos(await cargarListaPic<Pedido>(supabase));
+        await cargarListaPic<Pedido>(supabase, undefined, (rows) => {
+          if (!cancelado) setPedidos(rows);
+        });
       } catch (error) {
         console.error("Error cargando pedidos:", error);
       }
     };
 
-    fetchPedidos();
+    void fetchPedidos();
 
     const onNuevoPic = () => {
       void fetchPedidos();
     };
     window.addEventListener(NUEVO_PIC_GENERAL_EVENT, onNuevoPic);
     return () => {
+      cancelado = true;
       window.removeEventListener(NUEVO_PIC_GENERAL_EVENT, onNuevoPic);
     };
   }, [supabase]);

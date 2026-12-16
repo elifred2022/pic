@@ -8,6 +8,7 @@ import {
   cargarListaProductivos,
   conComparativaProv,
   PEDIDOS_VISIBLES_INICIAL,
+  traerArticulosPorCodint,
 } from "@/lib/lista-pedidos";
 import { VerMasLista } from "@/components/lists/ver-mas-lista";
 import { useOcVolver } from "@/hooks/use-oc-volver";
@@ -169,14 +170,7 @@ export default function ListaPedidosProductivosAprob() {
       ];
       if (codints.length === 0) return pedidos;
 
-      const { data } = await supabase
-        .from("articulos")
-        .select("codint, presentacion, codprovsug")
-        .in("codint", codints);
-
-      const datosPorCodint = new Map(
-        (data ?? []).map((a) => [a.codint, a])
-      );
+      const datosPorCodint = await traerArticulosPorCodint(supabase, codints);
 
       return pedidos.map((p) => ({
         ...p,
@@ -291,39 +285,33 @@ export default function ListaPedidosProductivosAprob() {
   
   // Cargar datos
     useEffect(() => {
+    let cancelado = false;
     const fetchPedidos = async () => {
       const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-  
-  
-      if (userError) {
-        console.error("Error obteniendo el usuario:", userError);
-        return;
-      }
-  
-      if (!user) {
-        console.warn("No hay usuario logueado");
-        return;
-      }
-  
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session?.user) return;
+
       try {
-        const data = await cargarListaProductivos<Pedido>(supabase);
-        const pedidosEnriquecidos = await enriquecerPedidosConArticulos(data);
-        setPedidos(pedidosEnriquecidos);
+        const data = await cargarListaProductivos<Pedido>(supabase, undefined, (rows) => {
+          if (!cancelado) setPedidos(rows);
+        });
+        if (cancelado) return;
+        const enriquecidos = await enriquecerPedidosConArticulos(data);
+        if (!cancelado) setPedidos(enriquecidos);
       } catch (error) {
         console.error("Error cargando pedidos:", error);
       }
     };
   
-    fetchPedidos();
+    void fetchPedidos();
 
     const onNuevoPic = () => {
       void fetchPedidos();
     };
     window.addEventListener(NUEVO_PIC_PRODUCTIVO_EVENT, onNuevoPic);
     return () => {
+      cancelado = true;
       window.removeEventListener(NUEVO_PIC_PRODUCTIVO_EVENT, onNuevoPic);
     };
   }, [supabase]);

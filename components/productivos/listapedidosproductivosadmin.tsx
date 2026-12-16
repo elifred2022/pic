@@ -3,12 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/client";
 import {
   cargarListaProductivos,
   conComparativaProv,
   PEDIDOS_VISIBLES_INICIAL,
+  traerArticulosPorCodint,
 } from "@/lib/lista-pedidos";
 import { VerMasLista } from "@/components/lists/ver-mas-lista";
 import PedidosProductivosAdminMobileList from "@/components/productivos/PedidosProductivosAdminMobileList";
@@ -362,6 +362,7 @@ export default function ListaPedidosProductivosAdmin() {
    
    // Cargar datos
     useEffect(() => {
+    let cancelado = false;
     const fetchPedidos = async () => {
       const {
         data: { session },
@@ -373,21 +374,25 @@ export default function ListaPedidosProductivosAdmin() {
       }
   
       try {
-        const data = await cargarListaProductivos<Pedido>(supabase);
-        const pedidosEnriquecidos = await enriquecerPedidosConCodProvSug(data);
-        setPedidos(pedidosEnriquecidos);
+        const data = await cargarListaProductivos<Pedido>(supabase, undefined, (rows) => {
+          if (!cancelado) setPedidos(rows);
+        });
+        if (cancelado) return;
+        const enriquecidos = await enriquecerPedidosConCodProvSug(data);
+        if (!cancelado) setPedidos(enriquecidos);
       } catch (error) {
         console.error("Error cargando pedidos:", error);
       }
     };
   
-    fetchPedidos();
+    void fetchPedidos();
 
     const onNuevoPic = () => {
       void fetchPedidos();
     };
     window.addEventListener(NUEVO_PIC_PRODUCTIVO_EVENT, onNuevoPic);
     return () => {
+      cancelado = true;
       window.removeEventListener(NUEVO_PIC_PRODUCTIVO_EVENT, onNuevoPic);
     };
   }, [supabase]);
@@ -581,7 +586,7 @@ export default function ListaPedidosProductivosAdmin() {
     return true;
   });
 
-  const descargarExcel = () => {
+  const descargarExcel = async () => {
     const filas = filteredPedidos.flatMap((pedido) =>
       (pedido.articulos ?? []).map((art) => ({
         articulo: art.articulo ?? "",
@@ -596,8 +601,9 @@ export default function ListaPedidosProductivosAdmin() {
 
     if (filas.length === 0) return;
 
+    setExportandoExcel(true);
     try {
-      setExportandoExcel(true);
+      const XLSX = await import("xlsx");
 
       const headers = [
         "articulo",
@@ -854,14 +860,7 @@ export default function ListaPedidosProductivosAdmin() {
     ];
     if (codints.length === 0) return pedidos;
 
-    const { data } = await supabase
-      .from("articulos")
-      .select("codint, codprovsug, presentacion")
-      .in("codint", codints);
-
-    const datosPorCodint = new Map(
-      (data ?? []).map((a) => [a.codint, a])
-    );
+    const datosPorCodint = await traerArticulosPorCodint(supabase, codints);
 
     return pedidos.map((p) => ({
       ...p,
@@ -1044,9 +1043,8 @@ export default function ListaPedidosProductivosAdmin() {
       alert("Pedido eliminado");
       setSelectedMobilePedidoId((prev) => (prev === p.id ? null : prev));
       try {
-        const data = await cargarListaProductivos<Pedido>(supabase);
-        const pedidosEnriquecidos = await enriquecerPedidosConCodProvSug(data);
-        setPedidos(pedidosEnriquecidos);
+        const data = await cargarListaProductivos<Pedido>(supabase, undefined, setPedidos);
+        setPedidos(await enriquecerPedidosConCodProvSug(data));
       } catch (reloadError) {
         console.error("Error cargando pedidos:", reloadError);
       }

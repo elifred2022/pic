@@ -2,22 +2,20 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const PEDIDOS_VISIBLES_INICIAL = 40;
 
-/** Columnas de la grilla. `comparativa_prov` se pide al abrir el pedido. */
+/**
+ * Columnas de la grilla. `comparativa_prov` se pide al abrir el pedido.
+ * Cantidad, centro de costo y proveedores viven dentro de `articulos`:
+ * pedirlas como columnas dispara un error por cada una y la lista no arranca.
+ */
 const COLUMNAS_LISTA_PIC = [
   "id",
   "uuid",
   "created_at",
-  "updated_at",
   "necesidad",
   "categoria",
   "solicita",
   "nota_solicitante",
   "sector",
-  "cc",
-  "cant",
-  "cant_exist",
-  "articulo",
-  "descripcion",
   "articulos",
   "notas",
   "controlado",
@@ -26,32 +24,16 @@ const COLUMNAS_LISTA_PIC = [
   "historico_estado",
   "aprueba",
   "notas_aprobador",
-  "nota_aprobador",
   "oc",
   "proveedor_selec",
   "usd",
   "eur",
-  "tc",
   "ars",
-  "porcent",
-  "ars_desc",
-  "total_simp",
   "fecha_conf",
   "fecha_prom",
   "fecha_ent",
   "rto",
   "fac",
-  "mod_pago",
-  "proceso",
-  "prov_uno",
-  "cost_prov_uno",
-  "subt_prov1",
-  "prov_dos",
-  "cost_prov_dos",
-  "subt_prov2",
-  "prov_tres",
-  "cost_prov_tres",
-  "subt_prov3",
   "notas_comprador",
   "comprador",
 ].join(", ");
@@ -92,6 +74,10 @@ const COLUMNAS_LISTA_PRODUCTIVOS = [
 
 type TablaPedidos = "pic" | "pedidos_productivos";
 
+const LOTE_INICIAL = 150;
+const LOTE_SIGUIENTE = 1000;
+const columnasResueltas = new Map<TablaPedidos, string>();
+
 function columnaInexistente(message: string | undefined): string | null {
   const match = message?.match(/column (?:[\w"]+\.)?"?([a-zA-Z_][\w]*)"? does not exist/i);
   return match?.[1] ?? null;
@@ -101,12 +87,13 @@ async function fetchListaTabla<T>(
   supabase: SupabaseClient,
   tabla: TablaPedidos,
   columnasIniciales: string,
-  uuid?: string
+  uuid?: string,
+  onLote?: (rows: T[]) => void,
 ): Promise<T[]> {
-  const pageSize = 1000;
-  let columnas = columnasIniciales;
+  let columnas = columnasResueltas.get(tabla) ?? columnasIniciales;
   const all: T[] = [];
   let from = 0;
+  let pageSize = LOTE_INICIAL;
 
   while (true) {
     const base = supabase
@@ -122,7 +109,9 @@ async function fetchListaTabla<T>(
       if (col && partes.includes(col) && partes.length > 1) {
         console.warn(`La lista omite la columna inexistente ${tabla}.${col}`);
         columnas = partes.filter((c) => c !== col).join(", ");
+        columnasResueltas.set(tabla, columnas);
         from = 0;
+        pageSize = LOTE_INICIAL;
         all.length = 0;
         continue;
       }
@@ -130,24 +119,73 @@ async function fetchListaTabla<T>(
 
     if (error) throw error;
 
+    columnasResueltas.set(tabla, columnas);
     const batch = (data ?? []) as T[];
     all.push(...batch);
+    onLote?.(all.slice());
     if (batch.length < pageSize) break;
     from += pageSize;
+    pageSize = LOTE_SIGUIENTE;
   }
 
   return all;
 }
 
-export function cargarListaPic<T>(supabase: SupabaseClient, uuid?: string): Promise<T[]> {
-  return fetchListaTabla<T>(supabase, "pic", COLUMNAS_LISTA_PIC, uuid);
+export function cargarListaPic<T>(
+  supabase: SupabaseClient,
+  uuid?: string,
+  onLote?: (rows: T[]) => void,
+): Promise<T[]> {
+  return fetchListaTabla<T>(supabase, "pic", COLUMNAS_LISTA_PIC, uuid, onLote);
 }
 
 export function cargarListaProductivos<T>(
   supabase: SupabaseClient,
-  uuid?: string
+  uuid?: string,
+  onLote?: (rows: T[]) => void,
 ): Promise<T[]> {
-  return fetchListaTabla<T>(supabase, "pedidos_productivos", COLUMNAS_LISTA_PRODUCTIVOS, uuid);
+  return fetchListaTabla<T>(
+    supabase,
+    "pedidos_productivos",
+    COLUMNAS_LISTA_PRODUCTIVOS,
+    uuid,
+    onLote,
+  );
+}
+
+/** Datos de artículos en tandas, para no armar una URL enorme con todos los códigos. */
+export async function traerArticulosPorCodint(
+  supabase: SupabaseClient,
+  codints: Array<string | null | undefined>,
+): Promise<Map<string, { codprovsug?: string | null; presentacion?: string | null }>> {
+  const unicos = [
+    ...new Set(
+      codints.filter((codigo): codigo is string => typeof codigo === "string" && codigo.trim() !== ""),
+    ),
+  ];
+  const mapa = new Map<string, { codprovsug?: string | null; presentacion?: string | null }>();
+  const tamano = 120;
+
+  for (let i = 0; i < unicos.length; i += tamano) {
+    const slice = unicos.slice(i, i + tamano);
+    const { data, error } = await supabase
+      .from("articulos")
+      .select("codint, codprovsug, presentacion")
+      .in("codint", slice);
+    if (error) {
+      console.error("Error cargando datos de artículos:", error);
+      continue;
+    }
+    for (const row of data ?? []) {
+      if (!row.codint) continue;
+      mapa.set(row.codint, {
+        codprovsug: row.codprovsug,
+        presentacion: row.presentacion,
+      });
+    }
+  }
+
+  return mapa;
 }
 
 /** Trae `comparativa_prov` de un pedido si la lista no lo cargó. */

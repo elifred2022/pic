@@ -160,16 +160,12 @@ export default function ListPanolProductosGenerales() {
 
   // Cargar datos
   useEffect(() => {
+  let cancelado = false;
   const fetchPedidos = async () => {
     const {
-      data: { user },
-      error: userError,
-    } = await supabase.auth.getUser();
-
-    if (userError) {
-      console.error("Error obteniendo el usuario:", userError);
-      return;
-    }
+      data: { session },
+    } = await supabase.auth.getSession();
+    const user = session?.user ?? null;
 
     if (!user) {
       console.warn("No hay usuario logueado");
@@ -184,19 +180,22 @@ export default function ListPanolProductosGenerales() {
 
     const uuid = isPanolEmail(user.email, perfil?.rol) ? undefined : user.id;
     try {
-      setPedidos(await cargarListaPic<Pedido>(supabase, uuid));
+      await cargarListaPic<Pedido>(supabase, uuid, (rows) => {
+        if (!cancelado) setPedidos(rows);
+      });
     } catch (error) {
       console.error("Error cargando pedidos:", error);
     }
   };
 
-  fetchPedidos();
+  void fetchPedidos();
 
   const onNuevoPic = () => {
     void fetchPedidos();
   };
   window.addEventListener(NUEVO_PIC_GENERAL_EVENT, onNuevoPic);
   return () => {
+    cancelado = true;
     window.removeEventListener(NUEVO_PIC_GENERAL_EVENT, onNuevoPic);
   };
 }, [supabase]);
@@ -780,7 +779,7 @@ function renderValue(value: unknown): string {
                             ? undefined
                             : user.id;
                           try {
-                            setPedidos(await cargarListaPic<Pedido>(supabase, uuid));
+                            await cargarListaPic<Pedido>(supabase, uuid, setPedidos);
                           } catch (reloadError) {
                             console.error("Error cargando pedidos:", reloadError);
                           }

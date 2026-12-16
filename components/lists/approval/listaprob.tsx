@@ -247,20 +247,24 @@ export default function ListAprob() {
 
   // Cargar datos
   useEffect(() => {
+    let cancelado = false;
     const fetchPedidos = async () => {
       try {
-        setPedidos(await cargarListaPic<Pedido>(supabase));
+        await cargarListaPic<Pedido>(supabase, undefined, (rows) => {
+          if (!cancelado) setPedidos(rows);
+        });
       } catch (error) {
         console.error("Error cargando pedidos:", error);
       }
     };
-    fetchPedidos();
+    void fetchPedidos();
 
     const onNuevoPic = () => {
       void fetchPedidos();
     };
     window.addEventListener(NUEVO_PIC_GENERAL_EVENT, onNuevoPic);
     return () => {
+      cancelado = true;
       window.removeEventListener(NUEVO_PIC_GENERAL_EVENT, onNuevoPic);
     };
   }, [supabase]);
@@ -1043,7 +1047,7 @@ export default function ListAprob() {
                       setEditingPedido(null);
                       setFormData({});
                       try {
-                        setPedidos(await cargarListaPic<Pedido>(supabase));
+                        await cargarListaPic<Pedido>(supabase, undefined, setPedidos);
                       } catch (reloadError) {
                         console.error("Error cargando pedidos:", reloadError);
                       }

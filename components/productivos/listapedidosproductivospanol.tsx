@@ -4,7 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { cargarListaProductivos, PEDIDOS_VISIBLES_INICIAL } from "@/lib/lista-pedidos";
+import {
+  cargarListaProductivos,
+  PEDIDOS_VISIBLES_INICIAL,
+  traerArticulosPorCodint,
+} from "@/lib/lista-pedidos";
 import { VerMasLista } from "@/components/lists/ver-mas-lista";
 import { isPanolEmail } from "@/lib/panol-access";
 import {
@@ -110,14 +114,7 @@ export default function ListaPedidosProductivos() {
       ];
       if (codints.length === 0) return pedidos;
 
-      const { data } = await supabase
-        .from("articulos")
-        .select("codint, codprovsug, presentacion")
-        .in("codint", codints);
-
-      const datosPorCodint = new Map(
-        (data ?? []).map((a) => [a.codint, a])
-      );
+      const datosPorCodint = await traerArticulosPorCodint(supabase, codints);
 
       return pedidos.map((p) => ({
         ...p,
@@ -184,18 +181,13 @@ export default function ListaPedidosProductivos() {
   
   // Cargar datos
     useEffect(() => {
+    let cancelado = false;
     const fetchPedidos = async () => {
       const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-  
-  
-      if (userError) {
-        console.error("Error obteniendo el usuario:", userError);
-        return;
-      }
-  
+        data: { session },
+      } = await supabase.auth.getSession();
+      const user = session?.user ?? null;
+
       if (!user) {
         console.warn("No hay usuario logueado");
         return;
@@ -213,21 +205,25 @@ export default function ListaPedidosProductivos() {
   
       const uuid = isPanolEmail(user.email, rol) ? undefined : user.id;
       try {
-        const data = await cargarListaProductivos<Pedido>(supabase, uuid);
-        const pedidosEnriquecidos = await enriquecerPedidosConCodProvSug(data);
-        setPedidos(pedidosEnriquecidos);
+        const data = await cargarListaProductivos<Pedido>(supabase, uuid, (rows) => {
+          if (!cancelado) setPedidos(rows);
+        });
+        if (cancelado) return;
+        const enriquecidos = await enriquecerPedidosConCodProvSug(data);
+        if (!cancelado) setPedidos(enriquecidos);
       } catch (error) {
         console.error("Error cargando pedidos:", error);
       }
     };
   
-    fetchPedidos();
+    void fetchPedidos();
 
     const onNuevoPic = () => {
       void fetchPedidos();
     };
     window.addEventListener(NUEVO_PIC_PRODUCTIVO_EVENT, onNuevoPic);
     return () => {
+      cancelado = true;
       window.removeEventListener(NUEVO_PIC_PRODUCTIVO_EVENT, onNuevoPic);
     };
   }, [supabase]);
