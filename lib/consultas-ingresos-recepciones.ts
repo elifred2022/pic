@@ -19,6 +19,10 @@ import {
   type ArticuloOrdenConsulta,
   type OrdenCompraConsulta,
 } from "@/lib/consultas-articulos-comprados";
+import {
+  extractPicDisplayNumber,
+  parsePicFromArticuloId,
+} from "@/lib/pic-links";
 
 export type IngresoRecepcionResumen = {
   key: string;
@@ -43,6 +47,11 @@ export type IngresoRecepcionResumen = {
   facturas: number[];
   sector: string;
   proveedor: string;
+  ordenId: string;
+  noc: string;
+  articuloId: string;
+  /** Número de PIC asociado al ítem, si existe. */
+  pic: string;
 };
 
 function fechaRecepcionKey(fecha?: string | null): string {
@@ -104,6 +113,10 @@ export function resumirIngresosRecepciones(
           facturas: recepcion.facturas,
           sector: fila.sector,
           proveedor: String(orden.proveedor ?? "").trim(),
+          ordenId,
+          noc,
+          articuloId: fila.articuloId,
+          pic: fila.pic,
         });
       });
     });
@@ -145,7 +158,15 @@ function armarFilaLinea(
     precioConDescuento: precios.precioConDescuento,
     divisa: resolveDivisa(item, orden),
     sector: sectorPedidoDesdeArticuloId(articuloId, sectorPorPedido),
+    pic: picDesdeArticuloId(articuloId),
   };
+}
+
+function picDesdeArticuloId(articuloId: string): string {
+  const parsed = parsePicFromArticuloId(articuloId);
+  if (parsed.tipo === "sin-pic") return "Sin PIC";
+  if (parsed.tipo === "otro" || !parsed.pedidoId) return "—";
+  return extractPicDisplayNumber(articuloId);
 }
 
 export function filtrarIngresosPorFechaRecepcion(

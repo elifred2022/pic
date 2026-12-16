@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Download, PackageCheck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { VerMasLista } from "@/components/lists/ver-mas-lista";
@@ -40,6 +41,7 @@ import {
   recopilarIdsPedidosDesdeOrdenes,
   type PedidoSectorConsulta,
 } from "@/lib/consultas-sector-pedido";
+import { getComparativaPedidoUrl, getVerOrdenCompraUrl } from "@/lib/pic-links";
 
 function formatCantidad(value: number): string {
   return new Intl.NumberFormat("es-AR", {
@@ -295,7 +297,9 @@ export function ConsultaIngresosRecepciones({
         row.proveedor.toLowerCase().includes(q) ||
         (mostrarPrecios && row.divisa.toLowerCase().includes(q)) ||
         formatRemitosRecepcion(row.remitos).toLowerCase().includes(q) ||
-        formatFacturasRecepcion(row.facturas).toLowerCase().includes(q)
+        formatFacturasRecepcion(row.facturas).toLowerCase().includes(q) ||
+        row.pic.toLowerCase().includes(q) ||
+        row.noc.toLowerCase().includes(q)
     );
   }, [rows, busqueda, mostrarPrecios]);
 
@@ -368,6 +372,8 @@ export function ConsultaIngresosRecepciones({
             "fecha_recepcion",
             "remito",
             "factura",
+            "pic",
+            "oc",
           ] as const)
         : ([
             "articulo",
@@ -379,6 +385,8 @@ export function ConsultaIngresosRecepciones({
             "fecha_recepcion",
             "remito",
             "factura",
+            "pic",
+            "oc",
           ] as const);
 
       const headerLabels = mostrarPrecios
@@ -397,6 +405,8 @@ export function ConsultaIngresosRecepciones({
             "Fecha de recepción",
             "Remito",
             "Factura",
+            "PIC",
+            "OC",
           ]
         : [
             "Artículo",
@@ -408,6 +418,8 @@ export function ConsultaIngresosRecepciones({
             "Fecha de recepción",
             "Remito",
             "Factura",
+            "PIC",
+            "OC",
           ];
 
       const sheetRows = filtrados.map((row) => {
@@ -421,6 +433,8 @@ export function ConsultaIngresosRecepciones({
           fecha_recepcion: row.fechaRecepcion === "—" ? "" : row.fechaRecepcion,
           remito: formatRemitosRecepcion(row.remitos),
           factura: formatFacturasRecepcion(row.facturas),
+          pic: row.pic === "—" ? "" : row.pic,
+          oc: row.noc,
         };
         if (!mostrarPrecios) return base;
         return {
@@ -475,7 +489,7 @@ export function ConsultaIngresosRecepciones({
           </div>
           <Input
             type="search"
-            placeholder="Buscar artículo, código, proveedor, remito o factura..."
+            placeholder="Buscar artículo, código, proveedor, remito, factura, PIC u OC..."
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
             className="h-8 sm:max-w-xs bg-white text-xs"
@@ -749,6 +763,8 @@ export function ConsultaIngresosRecepciones({
                     </th>
                     <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Remito</th>
                     <th className="whitespace-nowrap px-2 py-1.5 font-semibold">Factura</th>
+                    <th className="whitespace-nowrap px-2 py-1.5 font-semibold">PIC</th>
+                    <th className="whitespace-nowrap px-2 py-1.5 font-semibold">OC</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -815,6 +831,39 @@ export function ConsultaIngresosRecepciones({
                       >
                         {formatFacturasRecepcion(row.facturas) || "—"}
                       </td>
+                      <td className="whitespace-nowrap px-2 py-1 tabular-nums text-slate-700">
+                        {(() => {
+                          const picUrl = row.articuloId
+                            ? getComparativaPedidoUrl(row.articuloId, {
+                                ordenCompraId: row.ordenId || undefined,
+                                ordenCompraNoc: row.noc || undefined,
+                              })
+                            : null;
+                          if (picUrl && row.pic && row.pic !== "—") {
+                            return (
+                              <Link
+                                href={picUrl}
+                                className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-900"
+                              >
+                                {row.pic}
+                              </Link>
+                            );
+                          }
+                          return row.pic || "—";
+                        })()}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-1 tabular-nums text-slate-700">
+                        {row.ordenId && row.noc ? (
+                          <Link
+                            href={getVerOrdenCompraUrl(row.ordenId)}
+                            className="font-medium text-teal-700 underline underline-offset-2 hover:text-teal-900"
+                          >
+                            {row.noc}
+                          </Link>
+                        ) : (
+                          row.noc || "—"
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -858,6 +907,8 @@ export function ConsultaIngresosRecepciones({
                         </td>
                       </>
                     )}
+                    <td className="whitespace-nowrap px-2 py-1.5" />
+                    <td className="whitespace-nowrap px-2 py-1.5" />
                     <td className="whitespace-nowrap px-2 py-1.5" />
                     <td className="whitespace-nowrap px-2 py-1.5" />
                     <td className="whitespace-nowrap px-2 py-1.5" />
