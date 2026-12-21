@@ -29,7 +29,7 @@ export default async function CargarEntregaPage() {
   return (
     <ComprasAreaFrame
       title="Cargar entrega"
-      description="Buscá la OC o la OR, tocá el resultado y registrá lo que llegó."
+      description="Buscá la OC, la OR o el PIC, tocá el resultado y registrá lo que llegó."
       tab="Entrega"
       backHref="/protected"
       backLabel="Volver al panel"

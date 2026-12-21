@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Camera } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,10 @@ import {
   pendienteArticulo,
   type OrdenEntregaMovil,
 } from "@/lib/guardar-entrega-movil";
+import {
+  extractPicDisplayNumber,
+  parsePicFromArticuloId,
+} from "@/lib/pic-links";
 
 function etiquetaEstado(estado: string): string {
   const valor = estado.trim().toLowerCase();
@@ -27,6 +31,137 @@ function fechaHoy(): string {
   const mes = String(now.getMonth() + 1).padStart(2, "0");
   const dia = String(now.getDate()).padStart(2, "0");
   return `${now.getFullYear()}-${mes}-${dia}`;
+}
+
+function etiquetaPic(articuloId: string): string | null {
+  const parsed = parsePicFromArticuloId(articuloId);
+  if (parsed.tipo === "sin-pic") return "Sin PIC";
+  if (!parsed.pedidoId) return null;
+  if (parsed.tipo !== "productivo" && parsed.tipo !== "general") return null;
+  const tipo = parsed.tipo === "productivo" ? "Productivo" : "General";
+  return `PIC ${extractPicDisplayNumber(articuloId)} · ${tipo}`;
+}
+
+function picsDeOrden(orden: OrdenEntregaMovil): string[] {
+  const pics: string[] = [];
+  const vistos = new Set<string>();
+  for (const art of orden.articulos) {
+    const pic = etiquetaPic(art.articulo_id);
+    if (!pic || vistos.has(pic)) continue;
+    vistos.add(pic);
+    pics.push(pic);
+  }
+  return pics;
+}
+
+function textoPics(orden: OrdenEntregaMovil): string {
+  const pics = picsDeOrden(orden).filter((pic) => pic !== "Sin PIC");
+  if (pics.length === 0) return "Sin PIC";
+  return pics.join(", ");
+}
+
+const CAMPOS_ORDEN =
+  "id, noc, proveedor, estado, articulos, entregas, devoluciones";
+const LIMITE_RESULTADOS = 20;
+
+type OrdenIndicePic = {
+  id: number;
+  noc: string;
+  articulos: unknown;
+};
+
+function idsPicDeArticulos(articulos: unknown): string[] {
+  if (!Array.isArray(articulos)) return [];
+  const ids: string[] = [];
+  for (const item of articulos) {
+    if (!item || typeof item !== "object") continue;
+    const articuloId = String(
+      (item as { articulo_id?: unknown }).articulo_id ?? "",
+    );
+    const parsed = parsePicFromArticuloId(articuloId);
+    if (!parsed.pedidoId) continue;
+    const numeroPic = extractPicDisplayNumber(articuloId);
+    if (numeroPic && !ids.includes(numeroPic)) ids.push(numeroPic);
+  }
+  return ids;
+}
+
+function rangoCoincidenciaPic(articulos: unknown, digitos: string): number | null {
+  const ids = idsPicDeArticulos(articulos);
+  if (ids.some((id) => id === digitos)) return 0;
+  if (ids.some((id) => id.startsWith(digitos))) return 1;
+  if (ids.some((id) => id.includes(digitos))) return 2;
+  return null;
+}
+
+function puntajeResultado(orden: OrdenEntregaMovil, digitos: string): number {
+  if (orden.noc === digitos) return 0;
+  const rangoPic = rangoCoincidenciaPic(orden.articulos, digitos);
+  if (rangoPic === 0) return 1;
+  if (orden.noc.includes(digitos)) return 2;
+  if (rangoPic !== null) return 3 + rangoPic;
+  return 9;
+}
+
+function ordenarResultados(
+  ordenes: OrdenEntregaMovil[],
+  digitos: string,
+): OrdenEntregaMovil[] {
+  return [...ordenes].sort((a, b) => {
+    const diff = puntajeResultado(a, digitos) - puntajeResultado(b, digitos);
+    if (diff !== 0) return diff;
+    return Number(b.noc) - Number(a.noc) || b.noc.localeCompare(a.noc);
+  });
+}
+
+function elegirResultados(
+  ordenes: OrdenEntregaMovil[],
+  digitos: string,
+): OrdenEntregaMovil[] {
+  const ordenadas = ordenarResultados(ordenes, digitos);
+  const elegidas: OrdenEntregaMovil[] = [];
+  const vistos = new Set<number>();
+  const agregar = (orden: OrdenEntregaMovil) => {
+    if (vistos.has(orden.id) || elegidas.length >= LIMITE_RESULTADOS) return;
+    vistos.add(orden.id);
+    elegidas.push(orden);
+  };
+  for (const orden of ordenadas) {
+    if (orden.noc === digitos) agregar(orden);
+  }
+  for (const orden of ordenadas) {
+    if (rangoCoincidenciaPic(orden.articulos, digitos) !== null) agregar(orden);
+  }
+  for (const orden of ordenadas) agregar(orden);
+  return ordenarResultados(elegidas, digitos);
+}
+
+async function cargarIndicePic(
+  supabase: ReturnType<typeof createClient>,
+): Promise<OrdenIndicePic[]> {
+  const filas: OrdenIndicePic[] = [];
+  let desde = 0;
+  for (;;) {
+    const { data, error } = await supabase
+      .from("ordenes_compra")
+      .select("id, noc, articulos")
+      .neq("estado", "anulado")
+      .range(desde, desde + 999);
+    if (error) throw error;
+    const pagina = data ?? [];
+    for (const row of pagina) {
+      const id = Number(row.id);
+      if (!Number.isFinite(id)) continue;
+      filas.push({
+        id,
+        noc: String(row.noc ?? ""),
+        articulos: row.articulos,
+      });
+    }
+    if (pagina.length < 1000) break;
+    desde += 1000;
+  }
+  return filas;
 }
 
 function rangosPorPrefijo(digitos: string): string {
@@ -45,6 +180,7 @@ function rangosPorPrefijo(digitos: string): string {
 
 export function CargarEntregaMovil() {
   const supabase = useMemo(() => createClient(), []);
+  const indicePicRef = useRef<Promise<OrdenIndicePic[]> | null>(null);
   const [numero, setNumero] = useState("");
   const [buscando, setBuscando] = useState(false);
   const [busquedaError, setBusquedaError] = useState<string | null>(null);
@@ -60,6 +196,20 @@ export function CargarEntregaMovil() {
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  function asegurarIndicePic() {
+    if (!indicePicRef.current) {
+      indicePicRef.current = cargarIndicePic(supabase).catch((err) => {
+        indicePicRef.current = null;
+        throw err;
+      });
+    }
+    return indicePicRef.current;
+  }
+
+  useEffect(() => {
+    void asegurarIndicePic().catch(() => undefined);
+  }, [supabase]);
+
   useEffect(() => {
     const digitos = numero.replace(/\D/g, "");
     if (!digitos) {
@@ -73,39 +223,65 @@ export function CargarEntregaMovil() {
     const timer = window.setTimeout(async () => {
       setBuscando(true);
       setBusquedaError(null);
-      const campos =
-        "id, noc, proveedor, estado, articulos, entregas, devoluciones";
       try {
         const porTexto = await supabase
           .from("ordenes_compra")
-          .select(campos)
+          .select(CAMPOS_ORDEN)
           .ilike("noc", `%${digitos}%`)
           .neq("estado", "anulado")
           .order("noc", { ascending: false })
-          .limit(12);
+          .limit(LIMITE_RESULTADOS);
 
         let filas = porTexto.data;
         if (porTexto.error) {
           const porNumero = await supabase
             .from("ordenes_compra")
-            .select(campos)
+            .select(CAMPOS_ORDEN)
             .or(rangosPorPrefijo(digitos))
             .neq("estado", "anulado")
-            .limit(12);
+            .limit(LIMITE_RESULTADOS);
           if (porNumero.error) throw porNumero.error;
           filas = (porNumero.data ?? []).filter((row) =>
             String(row.noc ?? "").includes(digitos)
           );
         }
 
+        const indice = await asegurarIndicePic();
+        const idsPic = indice
+          .map((row) => ({
+            id: row.id,
+            noc: row.noc,
+            rango: rangoCoincidenciaPic(row.articulos, digitos),
+          }))
+          .filter((row) => row.rango !== null)
+          .sort((a, b) => {
+            const diff = (a.rango ?? 9) - (b.rango ?? 9);
+            if (diff !== 0) return diff;
+            return Number(b.noc) - Number(a.noc) || b.noc.localeCompare(a.noc);
+          })
+          .slice(0, LIMITE_RESULTADOS)
+          .map((row) => row.id);
+
+        let filasPic: Record<string, unknown>[] = [];
+        if (idsPic.length > 0) {
+          const porPic = await supabase
+            .from("ordenes_compra")
+            .select(CAMPOS_ORDEN)
+            .in("id", idsPic)
+            .neq("estado", "anulado");
+          if (porPic.error) throw porPic.error;
+          filasPic = (porPic.data ?? []) as Record<string, unknown>[];
+        }
+
         if (!vigente) return;
-        setResultados(
-          (filas ?? [])
-            .map((row) => normalizarOrdenEntrega(row as Record<string, unknown>))
-            .filter((row): row is OrdenEntregaMovil => row !== null)
-        );
+        const porId = new Map<number, OrdenEntregaMovil>();
+        for (const row of [...(filas ?? []), ...filasPic]) {
+          const orden = normalizarOrdenEntrega(row as Record<string, unknown>);
+          if (orden) porId.set(orden.id, orden);
+        }
+        setResultados(elegirResultados([...porId.values()], digitos));
       } catch (err) {
-        console.error("Error buscando OC/OR:", err);
+        console.error("Error buscando OC/OR o PIC:", err);
         if (!vigente) return;
         setResultados([]);
         setBusquedaError("No se pudo buscar la orden.");
@@ -186,19 +362,19 @@ export function CargarEntregaMovil() {
     <section className="space-y-4 p-4 sm:p-5">
       <div className="space-y-2">
         <Label htmlFor="numero-oc-or" className="text-sm text-[#16303A] dark:text-[#F3F7F8]">
-          N° OC o OR
+          N° OC, OR o PIC
         </Label>
         <Input
           id="numero-oc-or"
           inputMode="numeric"
           autoComplete="off"
-          placeholder="Escribí el número"
+          placeholder="OC, OR o PIC"
           value={numero}
           onChange={(event) => setNumero(event.target.value.replace(/[^\d]/g, ""))}
           className="h-12 bg-white text-base"
         />
         <p className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
-          A medida que escribís, aparecen las órdenes que coinciden.
+          Podés buscar por el número de la orden o por el PIC.
         </p>
       </div>
 
@@ -209,7 +385,7 @@ export function CargarEntregaMovil() {
 
       {numero.trim() && !buscando && resultados.length === 0 && !busquedaError && (
         <p className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
-          No hay una OC u OR con ese número.
+          No hay una OC, OR o PIC con ese número.
         </p>
       )}
 
@@ -234,6 +410,9 @@ export function CargarEntregaMovil() {
                   <span className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
                     {item.proveedor || "Sin proveedor"} · {etiquetaEstado(item.estado)}
                   </span>
+                  <span className="text-sm font-bold text-[#1F5F7A] dark:text-[#9ED0E0]">
+                    {textoPics(item)}
+                  </span>
                 </button>
               </li>
             );
@@ -255,6 +434,9 @@ export function CargarEntregaMovil() {
             </h2>
             <p className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
               {orden.proveedor || "Sin proveedor"}
+            </p>
+            <p className="text-sm font-bold text-[#1F5F7A] dark:text-[#9ED0E0]">
+              {textoPics(orden)}
             </p>
           </div>
 
@@ -356,6 +538,7 @@ export function CargarEntregaMovil() {
             ) : (
               orden.articulos.map((art, index) => {
                 const { pendiente } = pendienteArticulo(orden, art, index);
+                const picTexto = etiquetaPic(art.articulo_id) ?? "";
                 return (
                   <div key={`${art.articulo_id}-${index}`} className="space-y-1.5">
                     <Label htmlFor={`cant-${index}`}>
@@ -363,6 +546,7 @@ export function CargarEntregaMovil() {
                       {art.codint ? ` · ${art.codint}` : ""}
                     </Label>
                     <p className="text-xs text-[#4E6570] dark:text-[#A9C0C8]">
+                      {picTexto ? `${picTexto} · ` : ""}
                       Pedido {art.cantidad} · Pendiente {pendiente}
                     </p>
                     <Input
