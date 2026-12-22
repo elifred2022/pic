@@ -12,6 +12,7 @@ import {
   pendienteArticulo,
   type OrdenEntregaMovil,
 } from "@/lib/guardar-entrega-movil";
+import { guardarFacturaMovil } from "@/lib/guardar-factura-movil";
 import {
   extractPicDisplayNumber,
   parsePicFromArticuloId,
@@ -178,15 +179,19 @@ function rangosPorPrefijo(digitos: string): string {
   return partes.join(",");
 }
 
-export function CargarEntregaMovil() {
+export function CargarEntregaMovil({
+  puedeCargarFactura = false,
+}: {
+  puedeCargarFactura?: boolean;
+}) {
   const supabase = useMemo(() => createClient(), []);
+  const [pestana, setPestana] = useState<"entrega" | "factura">("entrega");
   const indicePicRef = useRef<Promise<OrdenIndicePic[]> | null>(null);
   const [numero, setNumero] = useState("");
   const [buscando, setBuscando] = useState(false);
   const [busquedaError, setBusquedaError] = useState<string | null>(null);
   const [resultados, setResultados] = useState<OrdenEntregaMovil[]>([]);
   const [orden, setOrden] = useState<OrdenEntregaMovil | null>(null);
-  const [factura, setFactura] = useState("");
   const [remito, setRemito] = useState("");
   const [fecha, setFecha] = useState(fechaHoy);
   const [archivos, setArchivos] = useState<File[]>([]);
@@ -195,6 +200,10 @@ export function CargarEntregaMovil() {
   const [guardando, setGuardando] = useState(false);
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [facturaFc, setFacturaFc] = useState("");
+  const [facturaFecha, setFacturaFecha] = useState("");
+  const [facturaMonto, setFacturaMonto] = useState("");
+  const [guardandoFactura, setGuardandoFactura] = useState(false);
 
   function asegurarIndicePic() {
     if (!indicePicRef.current) {
@@ -306,13 +315,43 @@ export function CargarEntregaMovil() {
 
   function elegirOrden(siguiente: OrdenEntregaMovil) {
     setOrden(siguiente);
-    setFactura("");
     setRemito("");
     setFecha(fechaHoy());
     setArchivos([]);
     setCantidades({});
+    setFacturaFc("");
+    setFacturaFecha("");
+    setFacturaMonto("");
     setMensaje(null);
     setError(null);
+  }
+
+  function cambiarPestana(siguiente: "entrega" | "factura") {
+    setPestana(siguiente);
+    setMensaje(null);
+    setError(null);
+  }
+
+  async function guardarFactura() {
+    if (!orden) return;
+    setGuardandoFactura(true);
+    setError(null);
+    setMensaje(null);
+    const resultado = await guardarFacturaMovil(supabase, {
+      ordenId: orden.id,
+      factura: facturaFc,
+      fecha: facturaFecha,
+      monto: facturaMonto,
+    });
+    setGuardandoFactura(false);
+    if (!resultado.ok) {
+      setError(resultado.error);
+      return;
+    }
+    setFacturaFc("");
+    setFacturaFecha("");
+    setFacturaMonto("");
+    setMensaje("Factura guardada.");
   }
 
   async function guardar() {
@@ -325,7 +364,6 @@ export function CargarEntregaMovil() {
     setMensaje(null);
     const resultado = await guardarEntregaMovil(supabase, {
       ordenId: orden.id,
-      factura,
       remito,
       fecha,
       archivos,
@@ -351,15 +389,51 @@ export function CargarEntregaMovil() {
       ? normalizarOrdenEntrega(data as Record<string, unknown>)
       : null;
     if (actualizada) setOrden(actualizada);
-    setFactura("");
     setRemito("");
     setArchivos([]);
     setCantidades({});
     setMensaje(resultado.aviso ?? "Entrega guardada.");
   }
 
+  const pestanaFactura = puedeCargarFactura && pestana === "factura";
+
   return (
     <section className="space-y-4 p-4 sm:p-5">
+      {puedeCargarFactura && (
+        <div
+          role="tablist"
+          aria-label="Qué vas a cargar"
+          className="grid grid-cols-2 overflow-hidden rounded-lg border border-[#C5D5DA] dark:border-[#2C4652]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!pestanaFactura}
+            onClick={() => cambiarPestana("entrega")}
+            className={`min-h-12 px-3 text-sm font-bold ${
+              !pestanaFactura
+                ? "bg-[#1F6B5A] text-white"
+                : "bg-white text-[#16303A] dark:bg-[#173038] dark:text-[#F3F7F8]"
+            }`}
+          >
+            Cargar entrega
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pestanaFactura}
+            onClick={() => cambiarPestana("factura")}
+            className={`min-h-12 px-3 text-sm font-bold ${
+              pestanaFactura
+                ? "bg-[#1F6B5A] text-white"
+                : "bg-white text-[#16303A] dark:bg-[#173038] dark:text-[#F3F7F8]"
+            }`}
+          >
+            Cargar factura
+          </button>
+        </div>
+      )}
+
       <div className="space-y-2">
         <Label htmlFor="numero-oc-or" className="text-sm text-[#16303A] dark:text-[#F3F7F8]">
           N° OC, OR o PIC
@@ -420,7 +494,7 @@ export function CargarEntregaMovil() {
         </ul>
       )}
 
-      {orden && (
+      {orden && !pestanaFactura && (
         <form
           className="space-y-4 rounded-lg border border-[#C5D5DA] bg-white p-4 dark:border-[#2C4652] dark:bg-[#122830]"
           onSubmit={(event) => {
@@ -440,27 +514,15 @@ export function CargarEntregaMovil() {
             </p>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="entrega-factura">Factura</Label>
-              <Input
-                id="entrega-factura"
-                inputMode="numeric"
-                value={factura}
-                onChange={(event) => setFactura(event.target.value.replace(/[^\d]/g, ""))}
-                className="h-12 bg-white text-base"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="entrega-remito">Remito</Label>
-              <Input
-                id="entrega-remito"
-                inputMode="numeric"
-                value={remito}
-                onChange={(event) => setRemito(event.target.value.replace(/[^\d]/g, ""))}
-                className="h-12 bg-white text-base"
-              />
-            </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="entrega-remito">Remito</Label>
+            <Input
+              id="entrega-remito"
+              inputMode="numeric"
+              value={remito}
+              onChange={(event) => setRemito(event.target.value.replace(/[^\d]/g, ""))}
+              className="h-12 bg-white text-base"
+            />
           </div>
 
           <div className="space-y-1.5">
@@ -578,6 +640,80 @@ export function CargarEntregaMovil() {
             className="h-12 w-full bg-[#1F6B5A] text-base hover:bg-[#184C62]"
           >
             {guardando ? "Guardando…" : "Guardar entrega"}
+          </Button>
+        </form>
+      )}
+
+      {orden && pestanaFactura && (
+        <form
+          className="space-y-4 rounded-lg border border-[#C5D5DA] bg-white p-4 dark:border-[#2C4652] dark:bg-[#122830]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void guardarFactura();
+          }}
+        >
+          <div>
+            <h2 className="text-lg font-bold text-[#16303A] dark:text-[#F3F7F8]">
+              OC/OR {orden.noc}
+            </h2>
+            <p className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
+              {orden.proveedor || "Sin proveedor"}
+            </p>
+            <p className="text-sm font-bold text-[#1F5F7A] dark:text-[#9ED0E0]">
+              {textoPics(orden)}
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="factura-fc">Nº de factura</Label>
+            <Input
+              id="factura-fc"
+              inputMode="numeric"
+              value={facturaFc}
+              onChange={(event) => setFacturaFc(event.target.value.replace(/[^\d]/g, ""))}
+              placeholder="Ej: 12345"
+              className="h-12 bg-white text-base"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="factura-fecha">Fecha de factura</Label>
+            <Input
+              id="factura-fecha"
+              type="date"
+              value={facturaFecha}
+              onChange={(event) => setFacturaFecha(event.target.value)}
+              className="h-12 bg-white text-base"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="factura-monto">Monto total</Label>
+            <Input
+              id="factura-monto"
+              inputMode="decimal"
+              value={facturaMonto}
+              onChange={(event) =>
+                setFacturaMonto(event.target.value.replace(/[^\d.,]/g, ""))
+              }
+              placeholder="0.00"
+              className="h-12 bg-white text-base"
+            />
+          </div>
+
+          <p className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
+            Se usa la foto que ya quedó en la entrega.
+          </p>
+
+          {error && <p className="text-sm text-red-700">{error}</p>}
+          {mensaje && <p className="text-sm font-bold text-[#1B6454]">{mensaje}</p>}
+
+          <Button
+            type="submit"
+            disabled={guardandoFactura}
+            className="h-12 w-full bg-[#1F6B5A] text-base hover:bg-[#184C62]"
+          >
+            {guardandoFactura ? "Guardando…" : "Guardar factura"}
           </Button>
         </form>
       )}

@@ -341,7 +341,6 @@ async function sincronizarPics(
 
 export type GuardarEntregaMovilInput = {
   ordenId: number;
-  factura: string;
   remito: string;
   fecha: string;
   archivos: File[];
@@ -352,17 +351,10 @@ export async function guardarEntregaMovil(
   supabase: SupabaseClient,
   input: GuardarEntregaMovilInput
 ): Promise<{ ok: true; aviso?: string } | { ok: false; error: string }> {
-  const fcTrim = input.factura.trim();
   const rtTrim = input.remito.trim();
   const fecha = input.fecha.trim();
+  const fcNumero: number | null = null;
 
-  let fcNumero: number | null = null;
-  if (fcTrim) {
-    fcNumero = parseInt(fcTrim, 10);
-    if (!Number.isFinite(fcNumero)) {
-      return { ok: false, error: "La factura debe ser un número." };
-    }
-  }
   let rtNumero: number | null = null;
   if (rtTrim) {
     rtNumero = parseInt(rtTrim, 10);
@@ -370,8 +362,8 @@ export async function guardarEntregaMovil(
       return { ok: false, error: "El remito debe ser un número." };
     }
   }
-  if (fcNumero === null && rtNumero === null) {
-    return { ok: false, error: "Cargá el número de factura o el de remito." };
+  if (rtNumero === null) {
+    return { ok: false, error: "Cargá el número de remito." };
   }
   if (!fecha) return { ok: false, error: "Elegí la fecha de entrega." };
   if (input.archivos.length === 0) {

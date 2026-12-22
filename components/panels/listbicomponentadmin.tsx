@@ -54,7 +54,7 @@ function ListBiComponentAdmin() {
       <div className="border-b border-[#D3E0E3] p-4 dark:border-[#2C4652]">
         <PicRealtimeListenerAdmin />
       </div>
-      <DashboardModuleCards />
+      <DashboardModuleCards mostrarCargarFactura />
     </ComprasAreaFrame>
   );
 }

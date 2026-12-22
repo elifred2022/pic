@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import {
   canAccessModuloCompras,
   canCargarEntregaOrdenes,
+  canEditAsAdmin,
 } from "@/lib/panol-access";
 import { fetchUserRolByUuid } from "@/lib/user-rol";
 import { CargarEntregaMovil } from "@/components/entregas/cargar-entrega-movil";
@@ -35,7 +36,9 @@ export default async function CargarEntregaPage() {
       backLabel="Volver al panel"
       width="full"
     >
-      <CargarEntregaMovil />
+      <CargarEntregaMovil
+        puedeCargarFactura={canEditAsAdmin(authData.user.email, rol)}
+      />
     </ComprasAreaFrame>
   );
 }
