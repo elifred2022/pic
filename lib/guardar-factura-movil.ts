@@ -2,8 +2,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   buildFacturasUpdatePayload,
   findFacturasIncompletas,
+  getFacturaStoragePathUnique,
   getSupabaseErrorMessage,
   parseFacturasFromOrden,
+  uploadFacturaRaw,
   type FacturaOrdenItem,
 } from "@/lib/fact-compras-storage";
 import { isAdminEmail } from "@/lib/panol-access";
@@ -14,7 +16,16 @@ export type GuardarFacturaMovilInput = {
   factura: string;
   fecha: string;
   monto: string;
+  archivo?: File | null;
 };
+
+function extensionArchivo(file: File): string {
+  const fromName = file.name.split(".").pop()?.toLowerCase() || "";
+  if (fromName === "jpeg" || fromName === "jpg") return "jpg";
+  if (fromName === "png") return "png";
+  if (file.type === "image/png") return "png";
+  return "jpg";
+}
 
 function pathDeRegistro(value: unknown): { fc: number | null; path: string; anulado: boolean } | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -103,11 +114,33 @@ export async function guardarFacturaMovil(
   }
 
   const facturasBase = parseFacturasFromOrden(orden);
-  const storagePath = pathArchivoFacturaPrevio(fcNumero, facturasBase, orden.entregas);
+  let storagePath = pathArchivoFacturaPrevio(fcNumero, facturasBase, orden.entregas);
+  const archivo = input.archivo ?? null;
+  if (archivo) {
+    const ext = extensionArchivo(archivo);
+    if (!/^(jpg|png)$/.test(ext)) {
+      return { ok: false, error: "La foto tiene que ser JPG o PNG." };
+    }
+    const pathNuevo = getFacturaStoragePathUnique(orden.id, ext).replace(
+      /(\.[^.]+)$/,
+      "-1$1",
+    );
+    try {
+      await uploadFacturaRaw(
+        supabase,
+        pathNuevo,
+        archivo,
+        ext === "png" ? "image/png" : "image/jpeg",
+      );
+    } catch (err) {
+      return { ok: false, error: `No se pudo subir la foto: ${getSupabaseErrorMessage(err)}` };
+    }
+    storagePath = pathNuevo;
+  }
   if (!storagePath) {
     return {
       ok: false,
-      error: "No hay una foto de esta factura en la entrega. Cargá primero la entrega.",
+      error: "Tomá la foto de la factura.",
     };
   }
 

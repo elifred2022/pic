@@ -203,6 +203,8 @@ export function CargarEntregaMovil({
   const [facturaFc, setFacturaFc] = useState("");
   const [facturaFecha, setFacturaFecha] = useState("");
   const [facturaMonto, setFacturaMonto] = useState("");
+  const [facturaArchivo, setFacturaArchivo] = useState<File | null>(null);
+  const [facturaPreview, setFacturaPreview] = useState<string | null>(null);
   const [guardandoFactura, setGuardandoFactura] = useState(false);
 
   function asegurarIndicePic() {
@@ -313,6 +315,16 @@ export function CargarEntregaMovil({
     };
   }, [archivos]);
 
+  useEffect(() => {
+    if (!facturaArchivo) {
+      setFacturaPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(facturaArchivo);
+    setFacturaPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [facturaArchivo]);
+
   function elegirOrden(siguiente: OrdenEntregaMovil) {
     setOrden(siguiente);
     setRemito("");
@@ -322,6 +334,7 @@ export function CargarEntregaMovil({
     setFacturaFc("");
     setFacturaFecha("");
     setFacturaMonto("");
+    setFacturaArchivo(null);
     setMensaje(null);
     setError(null);
   }
@@ -342,6 +355,7 @@ export function CargarEntregaMovil({
       factura: facturaFc,
       fecha: facturaFecha,
       monto: facturaMonto,
+      archivo: facturaArchivo,
     });
     setGuardandoFactura(false);
     if (!resultado.ok) {
@@ -351,6 +365,7 @@ export function CargarEntregaMovil({
     setFacturaFc("");
     setFacturaFecha("");
     setFacturaMonto("");
+    setFacturaArchivo(null);
     setMensaje("Factura guardada.");
   }
 
@@ -701,9 +716,49 @@ export function CargarEntregaMovil({
             />
           </div>
 
-          <p className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
-            Se usa la foto que ya quedó en la entrega.
-          </p>
+          <div className="space-y-2">
+            <input
+              id="factura-foto"
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                setFacturaArchivo(file);
+              }}
+            />
+            <Label
+              htmlFor="factura-foto"
+              className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-md bg-[#1F5F7A] px-4 py-3 text-base font-bold text-white"
+            >
+              <Camera className="h-5 w-5" aria-hidden />
+              {facturaArchivo ? "Tomar otra foto" : "Tomar foto"}
+            </Label>
+            <p className="text-sm text-[#4E6570] dark:text-[#A9C0C8]">
+              {facturaArchivo
+                ? "1 foto de la factura."
+                : "Si no tomás foto, se usa la imagen que ya quedó en la entrega."}
+            </p>
+            {facturaPreview && (
+              <div className="space-y-1">
+                <img
+                  src={facturaPreview}
+                  alt="Foto de la factura"
+                  className="h-28 w-full rounded-md object-cover bg-[#E7F2F4]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setFacturaArchivo(null)}
+                  className="w-full text-sm font-bold text-[#1F5F7A] underline-offset-2 hover:underline"
+                >
+                  Quitar
+                </button>
+              </div>
+            )}
+          </div>
 
           {error && <p className="text-sm text-red-700">{error}</p>}
           {mensaje && <p className="text-sm font-bold text-[#1B6454]">{mensaje}</p>}
